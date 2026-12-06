@@ -7,6 +7,13 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+## [0.8.0](https://github.com/camshaft/partimento/compare/v0.7.4...v0.8.0) - 2026-12-06
+
+### Added
+
+- register multiformats identifiers in the registry
+- write the kinds of citation each binding needs into its requirement files
+
 ## [0.7.4](https://github.com/camshaft/partimento/compare/v0.7.3...v0.7.4) - 2026-11-18
 
 ### Added
