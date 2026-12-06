@@ -7,7 +7,8 @@
 //! statement. Each requirement also renders to
 //! `<requirements>/<rfc>/<section>/<identifier>.toml`, whose `target` is the section's text at the
 //! requirement's anchor and whose one `[[spec]]` holds the requirement's level and, as its quote,
-//! the statement alone. `<rendered>` and `<requirements>` are the paths the set's configuration
+//! the statement alone, and, where spec.toml's `[evidence]` states the kinds of citation that a
+//! requirement of its binding needs, those kinds as its `require`. `<rendered>` and `<requirements>` are the paths the set's configuration
 //! sets, and nothing is generated outside them.
 
 use std::collections::BTreeMap;
@@ -15,7 +16,7 @@ use std::fmt::Write as _;
 
 use crate::config;
 use crate::model::{Field, Set};
-use crate::{artifact, ByteVec, Cache, Finding, Severity, Tree};
+use crate::{artifact, Binding, ByteVec, Cache, Finding, Severity, Tree};
 
 /// The rule of the findings [`drift`] reports.
 pub const DRIFT: &str = "drift";
@@ -60,6 +61,9 @@ pub struct Requirement<'a> {
     pub id: &'a str,
     pub level: &'a str,
     pub statement: &'a str,
+    /// The kinds of citation the requirement needs, where spec.toml's `[evidence]` states them
+    /// for what it binds.
+    pub require: Option<&'a [String]>,
 }
 
 /// The generated files, and the identifier of each requirement file among them.
@@ -72,7 +76,8 @@ pub struct Generated {
 
 /// The sections of a set whose format rules pass, in the order of their RFCs and their files: a
 /// field the format rules require is there with its type, so a missing one reads as empty here.
-pub fn sections(set: &Set) -> Vec<Section<'_>> {
+/// Each requirement holds the kinds of citation that `evidence` states for what it binds.
+pub fn sections<'a>(set: &'a Set, evidence: &'a config::Evidence) -> Vec<Section<'a>> {
     let mut sections = Vec::new();
     for rfc in &set.rfcs {
         for section in &rfc.sections {
@@ -84,6 +89,10 @@ pub fn sections(set: &Set) -> Vec<Section<'_>> {
                     id: block.text("id").unwrap_or_default(),
                     level: block.text("level").unwrap_or_default(),
                     statement: block.text("statement").unwrap_or_default(),
+                    require: evidence.of(match block.text("binds_to") {
+                        Some("process") => Binding::Process,
+                        _ => Binding::System,
+                    }),
                 })
                 .collect();
             sections.push(Section {
@@ -180,6 +189,16 @@ pub fn requirement_file(text_path: &str, requirement: &Requirement<'_>) -> Strin
     file.push_str("\nquote = ");
     basic_string(&mut file, requirement.statement.trim());
     file.push('\n');
+    if let Some(kinds) = requirement.require {
+        file.push_str("require = [");
+        for (index, kind) in kinds.iter().enumerate() {
+            if index > 0 {
+                file.push_str(", ");
+            }
+            basic_string(&mut file, kind);
+        }
+        file.push_str("]\n");
+    }
     file
 }
 
@@ -353,11 +372,13 @@ mod tests {
                     id: "EX-0001-001",
                     level: "MUST",
                     statement: "A greeter MUST answer each greeting.",
+                    require: None,
                 },
                 Requirement {
                     id: "EX-0001-002",
                     level: "SHOULD",
                     statement: "A greeter SHOULD answer within a \"short\" time.\n",
+                    require: None,
                 },
             ],
         }

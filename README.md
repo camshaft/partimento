@@ -60,6 +60,10 @@ prefix = "EX"
 levels = ["MUST", "SHOULD", "MAY"]
 implementation_terms = ["sqlite", "message queue"]
 
+[evidence]
+system = ["implementation", "test"]
+process = []
+
 [paths]
 rfcs = "rfcs"
 rendered = "rendered"
@@ -88,6 +92,12 @@ last = 999
 - `implementation_terms` lists the words that name how a system is built. The check warns about
   a statement that uses one of them, since a requirement states what a system does and names
   such a part by its category.
+- `[evidence]` may state, for the requirements that bind the system and for those that bind the
+  process, the kinds of citation that duvet requires of each of them: `implementation`,
+  `statement`, `implication`, `test`, `proof`, `exception` and `assumption`. The render writes
+  them into each requirement file as its `require`, and duvet then requires a citation of each
+  kind that covers the whole statement. An empty list exempts the requirements of that binding,
+  and the requirement files of a binding that `[evidence]` leaves out hold no `require`.
 - `[paths]` sets the directory of the RFC sources, of the rendered sections and of the
   requirement files, and may set `registry`, the path of the registry of identifier kinds, a file
   outside those three directories. A set whose `[paths]` leaves `registry` out doesn't hold a
@@ -360,6 +370,7 @@ target = "rendered/0001-greetings/01-greeting.md#EX-0001-001"
 [[spec]]
 level = "MUST"
 quote = "The program MUST print \"hello\" when it starts."
+require = ["implementation", "test"]
 ```
 
 Run `partimento render` after each change of the sources, and commit the generated files with

@@ -339,11 +339,22 @@ fn render_key_of(
         section.prose.as_bytes(),
         &count,
     ];
+    // The kinds of citation of each requirement, as one part each: none where spec.toml doesn't
+    // state them, and otherwise a marker and the kinds, which hold no space.
+    let requires: Vec<String> = section
+        .requirements
+        .iter()
+        .map(|requirement| match requirement.require {
+            None => String::new(),
+            Some(kinds) => format!("require {}", kinds.join(" ")),
+        })
+        .collect();
     let mut parts = head.to_vec();
-    for requirement in &section.requirements {
+    for (requirement, require) in section.requirements.iter().zip(&requires) {
         parts.push(requirement.id.as_bytes());
         parts.push(requirement.level.as_bytes());
         parts.push(requirement.statement.as_bytes());
+        parts.push(require.as_bytes());
     }
     key(&parts)
 }
@@ -1256,6 +1267,10 @@ table = { key = "value", nested = { list = [] } }
         requirements: ".duvet/requirements",
     };
 
+    /// One kind of citation, for a requirement whose kinds the key has to tell from none.
+    static KINDS: std::sync::LazyLock<Vec<String>> =
+        std::sync::LazyLock::new(|| vec!["test".to_string()]);
+
     fn rendered() -> Rendered<'static> {
         Rendered {
             rfc: "0001-greetings",
@@ -1268,11 +1283,13 @@ table = { key = "value", nested = { list = [] } }
                     id: "EX-0001-001",
                     level: "MUST",
                     statement: "The program MUST greet.",
+                    require: None,
                 },
                 Requirement {
                     id: "EX-0001-002",
                     level: "SHOULD",
                     statement: "The program SHOULD wave.",
+                    require: None,
                 },
             ],
         }
@@ -1325,7 +1342,7 @@ table = { key = "value", nested = { list = [] } }
             ..PATHS
         };
         assert_ne!(render_key(requirements, &section), key);
-        let changes: [fn(&mut Rendered<'static>); 9] = [
+        let changes: [fn(&mut Rendered<'static>); 11] = [
             |section| section.rfc = "0002-farewells",
             |section| section.name = "02-greeting",
             |section| section.anchor = "hello",
@@ -1334,6 +1351,8 @@ table = { key = "value", nested = { list = [] } }
             |section| section.requirements[0].id = "EX-0001-003",
             |section| section.requirements[0].level = "SHOULD",
             |section| section.requirements[1].statement = "The program SHOULD bow.",
+            |section| section.requirements[0].require = Some(&[]),
+            |section| section.requirements[1].require = Some(&KINDS[..1]),
             |section| {
                 section.requirements.pop();
             },

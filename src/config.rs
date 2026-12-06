@@ -1,15 +1,15 @@
 //! The set's configuration, read from spec.toml at the root of the tree.
 //!
 //! The code holds none of these values: the identifier prefix, the paths, the levels, the name
-//! and the RFC numbers of each system, of the contracts and of the foundation, and the
-//! implementation terms all come from the file.
+//! and the RFC numbers of each system, of the contracts and of the foundation, the implementation
+//! terms and the kinds of citation that each binding needs all come from the file.
 
 use std::ops::Range;
 
 use serde::Deserialize;
 use toml::Spanned;
 
-use crate::{source, Finding, Tree};
+use crate::{source, Binding, Finding, Tree};
 
 /// The path of the configuration in the tree.
 pub const FILE: &str = "spec.toml";
@@ -33,7 +33,44 @@ pub struct Config {
     /// The terms that name how a system is built, which a statement names by their category
     /// instead.
     pub implementation_terms: Vec<String>,
+    /// The kinds of citation that the tracing tool requires of each requirement, by what it
+    /// binds.
+    pub evidence: Evidence,
 }
+
+/// The kinds of citation that the tracing tool, duvet, requires of a requirement, by what the
+/// requirement binds, from spec.toml's `[evidence]`. Each requirement file states the kinds of
+/// its requirement as its `require`, and duvet then requires a citation of each kind that covers
+/// the whole statement; an empty list exempts the requirement. Where spec.toml doesn't state the
+/// kinds of a binding, the requirement files of that binding don't hold a `require`.
+#[derive(Clone, Debug, Default, PartialEq, Eq)]
+pub struct Evidence {
+    /// The kinds that a requirement that binds the system needs.
+    pub system: Option<Vec<String>>,
+    /// The kinds that a requirement that binds the process needs.
+    pub process: Option<Vec<String>>,
+}
+
+impl Evidence {
+    /// The kinds that a requirement of the binding needs, where spec.toml states them.
+    pub fn of(&self, binding: Binding) -> Option<&[String]> {
+        match binding {
+            Binding::System => self.system.as_deref(),
+            Binding::Process => self.process.as_deref(),
+        }
+    }
+}
+
+/// The kinds of citation that duvet knows, by the names that its reports give them.
+pub const KINDS: &[&str] = &[
+    "implementation",
+    "statement",
+    "implication",
+    "test",
+    "proof",
+    "exception",
+    "assumption",
+];
 
 impl Config {
     /// Each group the configuration declares: the systems, then the contracts, then the
@@ -116,6 +153,15 @@ struct Raw {
     foundation: Option<Spanned<RawGroup>>,
     #[serde(default)]
     implementation_terms: Vec<String>,
+    #[serde(default)]
+    evidence: Option<RawEvidence>,
+}
+
+#[derive(Deserialize)]
+#[serde(deny_unknown_fields)]
+struct RawEvidence {
+    system: Option<Spanned<Vec<String>>>,
+    process: Option<Spanned<Vec<String>>>,
 }
 
 #[derive(Deserialize)]
@@ -326,6 +372,33 @@ pub fn load(tree: &Tree, findings: &mut Vec<Finding>) -> Option<Config> {
             }
         }
     }
+    let evidence = raw.evidence.as_ref();
+    let bindings = [
+        (
+            "system",
+            evidence.and_then(|evidence| evidence.system.as_ref()),
+        ),
+        (
+            "process",
+            evidence.and_then(|evidence| evidence.process.as_ref()),
+        ),
+    ];
+    for (binding, kinds) in bindings {
+        let Some(kinds) = kinds else { continue };
+        let at = line(kinds.span());
+        for (index, kind) in kinds.get_ref().iter().enumerate() {
+            if !KINDS.contains(&kind.as_str()) {
+                let known = KINDS.join("`, `");
+                let message =
+                    format!("`evidence.{binding}` names `{kind}`, which isn't one of `{known}`");
+                findings.push(Finding::error(RULE, FILE, at, None, message));
+            } else if kinds.get_ref()[..index].contains(kind) {
+                let message = format!("`evidence.{binding}` lists `{kind}` twice");
+                findings.push(Finding::error(RULE, FILE, at, None, message));
+            }
+        }
+    }
+
     if findings.len() > before {
         return None;
     }
@@ -344,6 +417,13 @@ pub fn load(tree: &Tree, findings: &mut Vec<Finding>) -> Option<Config> {
         contracts: raw.contracts.map(|table| group(table.into_inner())),
         foundation: raw.foundation.map(|table| group(table.into_inner())),
         implementation_terms: raw.implementation_terms,
+        evidence: raw
+            .evidence
+            .map(|evidence| Evidence {
+                system: evidence.system.map(Spanned::into_inner),
+                process: evidence.process.map(Spanned::into_inner),
+            })
+            .unwrap_or_default(),
     })
 }
 

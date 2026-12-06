@@ -212,7 +212,7 @@ pub fn check_cached<B: solver::Backend + Default, C: Cache>(
         formulas = checks::check_cached::<B, C>(&config, &set, cache, &mut findings);
         if renders {
             let paths = render::Paths::of(&config.paths);
-            let sections = render::sections(&set);
+            let sections = render::sections(&set, &config.evidence);
             let generated = render::generate_cached(paths, &sections, cache);
             findings.extend(render::drift(paths, tree, &generated));
         }
@@ -320,7 +320,7 @@ fn rendered(tree: &Tree) -> Result<(config::Paths, Tree), Vec<Finding>> {
     match load(tree, &NoCache, &mut findings) {
         Some((config, set)) if !fails(&findings) => {
             let paths = render::Paths::of(&config.paths);
-            let generated = render::generate(paths, &render::sections(&set)).tree;
+            let generated = render::generate(paths, &render::sections(&set, &config.evidence)).tree;
             Ok((config.paths, generated))
         }
         _ => {
