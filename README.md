@@ -70,6 +70,9 @@ rendered = "rendered"
 requirements = ".duvet/requirements"
 registry = "registry/identifiers.toml"
 
+[registry]
+codecs = { min = 0x300000, max = 0x3FFFFF }
+
 [[system]]
 name = "core"
 first = 1
@@ -102,6 +105,11 @@ last = 999
   requirement files, and may set `registry`, the path of the registry of identifier kinds, a file
   outside those three directories. A set whose `[paths]` leaves `registry` out doesn't hold a
   registry.
+- `[registry]` may set `codecs`, the codes that the `codec` of each CID entry of the registry is
+  one of: a table of `min` and `max` alone, each a whole number of at least 0, `min` not greater
+  than `max`, written in TOML's hexadecimal form or in decimal. A set whose spec.toml doesn't set
+  `codecs` lets a codec be any code that a multicodec varint holds; the range above is the one that
+  multicodec reserves for private use.
 - Each `[[system]]`, `[contracts]` and `[foundation]` sets a group of RFCs: its name and the
   range of its RFC numbers, `first` to `last`. `[contracts]` holds the RFCs of the contracts
   between the systems, and `[foundation]` the RFCs every system builds on. The check reads the
@@ -245,7 +253,8 @@ count with the others'.
 ### The registry
 
 The registry lists each kind of self-describing identifier that an RFC of the set specifies, one
-`[[entry]]` for each format of the kind:
+`[[entry]]` for each format of the kind. An entry is a text entry or a CID entry. A text entry
+names the text that begins each identifier of its kind:
 
 ```toml
 [[entry]]
@@ -256,14 +265,42 @@ body_length = { min = 8, max = 8 }
 defined_by = "EX-0001-001"
 ```
 
-An entry holds `code`, `identifies`, `format`, `body_length` and `defined_by`, and no other field.
+and a CID entry names the kind of an identifier that is a CIDv1, by the multicodec code of the
+kind and the multihash that the identifier holds, here for the second format of the kind:
+
+```toml
+[[entry]]
+codec = 0x300001
+identifies = "a greeting"
+format = 2
+multihash = "identity"
+digest_length = 16
+defined_by = "EX-0001-002"
+```
+
+A text entry holds `code`, `identifies`, `format`, `body_length` and `defined_by`, and no other
+field. A CID entry holds `codec`, `identifies`, `format`, `multihash`, `digest_length` and
+`defined_by`, and no other field. An entry that holds `codec`, `multihash` or `digest_length` is a
+CID entry, and any other entry is a text entry; an entry that holds `code` or `body_length` beside
+`codec`, `multihash` or `digest_length` holds fields of both forms, and the check reports it with
+the fields of each form that it holds.
+
 `code` is a text that no other entry holds, and `identifies` a text that states the kind of record
-the code identifies; no two entries hold the same `identifies` and `format`. `format` is a whole
-number of at least 1, the number of the identifier's form that the code names. `body_length` holds
-`min` and `max` alone, the fewest and the most characters of a body, each a whole number, `min` at
-least 1 and not greater than `max`. `defined_by` is the identifier of a requirement of a written
-RFC that no RFC retires. A registry that doesn't hold an entry yet is a file of comment lines
-alone.
+the code or the codec identifies; no two entries hold the same `identifies` and `format`, whatever
+their forms. `format` is a whole number of at least 1, the number of the identifier's form that the
+code or the codec names. `body_length` holds `min` and `max` alone, the fewest and the most
+characters of a body, each a whole number, `min` at least 1 and not greater than `max`.
+`defined_by` is the identifier of a requirement of a written RFC that no RFC retires. A registry
+that doesn't hold an entry yet is a file of comment lines alone.
+
+`codec` is a whole number of at least 0, the multicodec code that the CID of each identifier of
+the entry's kind and format holds as its codec, and no other entry holds it. The registry may write
+it in TOML's hexadecimal form or in decimal, and a finding states it in hexadecimal, as the
+multicodec table does. Where spec.toml sets `registry.codecs`, the codec is one of its codes.
+`multihash` names the hash whose digest the identifier holds: `identity`, of code 0x00, whose
+digest is the bytes themselves, or `sha2-256`, of code 0x12. `digest_length` is the number of bytes
+of the digest, a whole number of at least 1: 32 for `sha2-256`, and at most 127 for `identity`, so
+that the length is one byte of its varint.
 
 The registry holds an entry of each format of each kind table, whose `identifies` is the table's
 `name` and whose `format` is that format, and each entry matches a kind table: its `identifies` is
@@ -272,10 +309,16 @@ names a requirement of the section file that holds that table. A set whose spec.
 `paths.registry`, or whose registry file is missing, doesn't hold an entry, so it fails at each
 format of each kind table it holds.
 
-A change of the set adds entries, and doesn't remove one or change its `code`, `identifies`,
-`format` or `body_length`: `partimento diff` reports each entry of the base that the head
-removes or changes, with the rule `registry-kept`, and exits with 1. Where the head's registry
-isn't UTF-8 or doesn't parse, it reports the findings of that read instead, and exits with 1.
+A change of the set adds entries, and doesn't remove one, change its form, or change the `code`,
+`identifies`, `format` or `body_length` of a text entry or the `codec`, `identifies`, `format`,
+`multihash` or `digest_length` of a CID entry: `partimento diff` reports each entry of the base that
+the head removes or changes, with the rule `registry-kept`, and exits with 1. A text entry is the
+same in both trees where both hold a text entry of its code, and a CID entry where both hold a CID
+entry of its codec, so a change of its code or its codec removes it. Where the head doesn't hold an
+entry's code or codec, and holds an entry of the other form with its `identifies` and `format`, the
+finding states that the entry changes its form, at the line of that entry. Where the head's
+registry isn't UTF-8 or doesn't parse, it reports the findings of that read instead, and exits
+with 1.
 
 ## partimento check
 
@@ -303,9 +346,10 @@ the requirement's part. The check runs:
   holds the highest `contract_version` of them, with a finding at the `contract_version` line of
   each RFC below it;
 - the fields of each kind table and their values, with the rule `kind`;
-- the registry's rules: that the file is there where spec.toml sets `paths.registry`, the fields
-  of each entry and their values, that each entry matches a kind table, and that the registry
-  holds an entry of each format of each kind table;
+- the registry's rules: that the file is there where spec.toml sets `paths.registry`, the form
+  of each entry, its fields and their values, each codec against `registry.codecs`, that each
+  entry matches a kind table, and that the registry holds an entry of each format of each kind
+  table;
 - the checks of the requirements: that their formulas hold together, which a SAT solver decides,
   with a smallest set of requirements that can't hold together where they don't; that each
   condition can hold while the rest of the set does; each relation's target; the boundary

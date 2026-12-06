@@ -1,0 +1,24 @@
+# The registry of identifier kinds: a CID entry of a workspace and of a blob, and a text entry.
+
+[[entry]]
+codec = 0x300001
+identifies = "a workspace"
+format = 1
+multihash = "identity"
+digest_length = 16
+defined_by = "EX-0001-001"
+
+[[entry]]
+codec = 0x300002
+identifies = "a blob"
+format = 1
+multihash = "sha2-256"
+digest_length = 32
+defined_by = "EX-0001-002"
+
+[[entry]]
+code = "g"
+identifies = "a greeting"
+format = 1
+body_length = { min = 8, max = 8 }
+defined_by = "EX-0001-001"

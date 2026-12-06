@@ -1,0 +1,5 @@
+number = 1
+title = "Workspaces"
+area = "core"
+abstract = "How the store names the workspaces it creates and the content it holds."
+retired = ["EX-0001-003"]

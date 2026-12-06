@@ -11,17 +11,26 @@
 //! one of that table's formats, and its defined_by names a requirement of the section that holds
 //! that table.
 //!
+//! An entry is of one of two forms. A text entry names the text that begins each identifier of
+//! its kind, in its `code`, and the length of the body after it, in its `body_length`. A CID entry
+//! names the kind of an identifier that is a CIDv1: the multicodec code of the kind, in its
+//! `codec`, and the multihash that the identifier holds, by its name in `multihash` and the bytes
+//! of its digest in `digest_length`. An entry that holds `codec`, `multihash` or `digest_length` is
+//! a CID entry, and an entry that holds them beside `code` or `body_length` holds the fields of
+//! both forms, which the check reports.
+//!
 //! [`check`] reads one tree's registry against the requirements and the kind tables of its RFCs,
 //! and [`kept`] reads a change of the set, from a base tree to a head tree, for an entry it
 //! removes or alters.
 
 use std::collections::{BTreeMap, BTreeSet};
+use std::fmt;
 use std::ops::Range;
 
 use serde::Deserialize;
 use toml::{Spanned, Value};
 
-use crate::config::Config;
+use crate::config::{CodecRange, Config};
 use crate::model::Set;
 use crate::{source, ByteVec, Finding, Tree};
 
@@ -29,8 +38,9 @@ use crate::{source, ByteVec, Finding, Tree};
 /// match the kind tables, or that doesn't hold an entry of a format of a kind table.
 pub const RULE: &str = "registry";
 
-/// The rule of a change of the set that removes an entry of the registry, or changes its code,
-/// identifies, format or body_length.
+/// The rule of a change of the set that removes an entry of the registry, or changes its form,
+/// the code, identifies, format or body_length of a text entry, or the codec, identifies, format,
+/// multihash or digest_length of a CID entry.
 pub const KEPT: &str = "registry-kept";
 
 /// The rule of a kind table that breaks a rule of its fields, or whose name an earlier kind table
@@ -42,18 +52,149 @@ const KIND_FIELDS: &[&str] = &["name", "formats"];
 
 const KIND_UNKNOWN_MESSAGE: &str = "a kind table holds only name and formats";
 
-/// The fields of an entry: each entry holds each of them, and no other.
-const FIELDS: &[&str] = &["code", "identifies", "format", "body_length", "defined_by"];
+/// The fields of a text entry: each text entry holds each of them, and no other.
+const TEXT_FIELDS: &[&str] = &["code", "identifies", "format", "body_length", "defined_by"];
 
-/// The fields of an entry that a change of the set doesn't alter, beside its code, which is the
-/// entry's identity across the change.
-const KEPT_FIELDS: &[&str] = &["identifies", "format", "body_length"];
+/// The fields of a CID entry: each CID entry holds each of them, and no other.
+const CID_FIELDS: &[&str] = &[
+    "codec",
+    "identifies",
+    "format",
+    "multihash",
+    "digest_length",
+    "defined_by",
+];
+
+/// The fields that a text entry holds and a CID entry doesn't.
+const TEXT_ONLY: &[&str] = &["code", "body_length"];
+
+/// The fields that a CID entry holds and a text entry doesn't.
+const CID_ONLY: &[&str] = &["codec", "multihash", "digest_length"];
+
+/// The fields that an entry of either form holds.
+const COMMON_FIELDS: &[&str] = &["identifies", "format", "defined_by"];
+
+/// The fields of an entry that holds the fields of both forms: those of either form.
+const EITHER_FIELDS: &[&str] = &[
+    "code",
+    "codec",
+    "identifies",
+    "format",
+    "body_length",
+    "multihash",
+    "digest_length",
+    "defined_by",
+];
+
+/// The fields of a text entry that a change of the set doesn't alter, beside its code, which is
+/// the entry's identity across the change.
+const TEXT_KEPT: &[&str] = &["identifies", "format", "body_length"];
+
+/// The fields of a CID entry that a change of the set doesn't alter, beside its codec, which is
+/// the entry's identity across the change.
+const CID_KEPT: &[&str] = &["identifies", "format", "multihash", "digest_length"];
 
 /// The fields of an entry's body_length: it holds both, and no other.
 const LENGTH_FIELDS: &[&str] = &["min", "max"];
 
-const UNKNOWN_MESSAGE: &str =
-    "an entry holds only code, identifies, format, body_length and defined_by";
+const TEXT_UNKNOWN_MESSAGE: &str =
+    "a text entry holds only code, identifies, format, body_length and defined_by";
+
+const CID_UNKNOWN_MESSAGE: &str =
+    "a CID entry holds only codec, identifies, format, multihash, digest_length and defined_by";
+
+const EITHER_UNKNOWN_MESSAGE: &str = "which neither a text entry nor a CID entry holds";
+
+/// The greatest code that a multicodec varint holds, 2^63 - 1, which is the greatest integer of
+/// TOML too, so that each codec of at least 0 that the registry's TOML holds is a code.
+const CODEC_MAX: i64 = i64::MAX;
+
+/// The most bytes of an identity digest: the greatest length that one byte of a varint holds.
+const IDENTITY_MAX: i64 = 127;
+
+/// The length of a sha2-256 digest, in bytes.
+const SHA2_256_LENGTH: i64 = 32;
+
+/// The multihashes that a CID entry names, each by its name and its code in the multicodec table.
+const MULTIHASHES: &[(&str, u64)] = &[("identity", 0x00), ("sha2-256", 0x12)];
+
+/// The form of an entry, by the fields it holds.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+enum Form {
+    /// An entry that holds none of codec, multihash and digest_length.
+    Text,
+    /// An entry that holds codec, multihash or digest_length, and neither code nor body_length.
+    Cid,
+    /// An entry that holds the fields of both forms: code or body_length, and codec, multihash or
+    /// digest_length.
+    Mixed,
+}
+
+impl Form {
+    /// The fields that an entry of the form may hold.
+    fn fields(self) -> &'static [&'static str] {
+        match self {
+            Form::Text => TEXT_FIELDS,
+            Form::Cid => CID_FIELDS,
+            Form::Mixed => EITHER_FIELDS,
+        }
+    }
+
+    /// The fields that an entry of the form holds each of: those of either form where it holds
+    /// both, which doesn't say which of the two it is.
+    fn required(self) -> &'static [&'static str] {
+        match self {
+            Form::Text => TEXT_FIELDS,
+            Form::Cid => CID_FIELDS,
+            Form::Mixed => COMMON_FIELDS,
+        }
+    }
+
+    /// The finding of a field that an entry of the form doesn't hold.
+    fn unknown(self, key: &str) -> String {
+        match self {
+            Form::Text => format!("the entry holds `{key}`, and {TEXT_UNKNOWN_MESSAGE}"),
+            Form::Cid => format!("the entry holds `{key}`, and {CID_UNKNOWN_MESSAGE}"),
+            Form::Mixed => format!("the entry holds `{key}`, {EITHER_UNKNOWN_MESSAGE}"),
+        }
+    }
+
+    /// The form's name, as a finding names it.
+    fn name(self) -> &'static str {
+        match self {
+            Form::Text => "text entry",
+            Form::Cid => "CID entry",
+            Form::Mixed => "entry of both forms",
+        }
+    }
+}
+
+/// The identity of an entry across a change of the set: the code of a text entry, or the codec of
+/// a CID entry.
+#[derive(Clone, Copy, Debug, PartialEq, Eq, PartialOrd, Ord)]
+enum Identity<'a> {
+    Code(&'a str),
+    Codec(i64),
+}
+
+impl fmt::Display for Identity<'_> {
+    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+        match self {
+            Identity::Code(code) => write!(f, "code `{code}`"),
+            Identity::Codec(codec) => write!(f, "codec {}", hex(*codec)),
+        }
+    }
+}
+
+/// A code in the hexadecimal form that the multicodec table writes it in, such as `0x300001`, or
+/// in decimal where it is less than 0, as TOML writes such an integer.
+fn hex(code: i64) -> String {
+    if code < 0 {
+        code.to_string()
+    } else {
+        format!("{code:#x}")
+    }
+}
 
 type RawTable = BTreeMap<Spanned<String>, Spanned<Value>>;
 
@@ -88,14 +229,50 @@ impl Entry {
     fn code(&self) -> Option<&str> {
         self.value("code")?.as_str()
     }
+
+    /// The entry's codec, where it is a code: a whole number of at least 0.
+    fn codec(&self) -> Option<i64> {
+        let codec = self.value("codec")?.as_integer()?;
+        (0..=CODEC_MAX).contains(&codec).then_some(codec)
+    }
+
+    fn holds(&self, key: &str) -> bool {
+        self.fields.contains_key(key)
+    }
+
+    /// The entry's form, by the fields it holds.
+    fn form(&self) -> Form {
+        let text = TEXT_ONLY.iter().any(|key| self.holds(key));
+        let cid = CID_ONLY.iter().any(|key| self.holds(key));
+        match (text, cid) {
+            (_, false) => Form::Text,
+            (false, true) => Form::Cid,
+            (true, true) => Form::Mixed,
+        }
+    }
+
+    /// The entry's identity across a change of the set: the code of a text entry, where it is a
+    /// text, or the codec of a CID entry, where it is an integer. An entry of both forms doesn't
+    /// have one.
+    fn identity(&self) -> Option<Identity<'_>> {
+        match self.form() {
+            Form::Text => self.code().map(Identity::Code),
+            Form::Cid => {
+                let codec = self.value("codec")?.as_integer()?;
+                Some(Identity::Codec(codec))
+            }
+            Form::Mixed => None,
+        }
+    }
 }
 
 /// Checks the registry that spec.toml locates, where it locates one, against the requirements of
-/// the set, adding a finding for each rule the file breaks; checks the fields of each kind table
-/// of the set's section files; checks each entry against the kind tables: its identifies is the
-/// name of a kind table, its format is one of that table's formats, and its defined_by names a
-/// requirement of the section that holds that table; and checks that the registry holds an entry
-/// of each format of each kind table, with the table's name as its identifies.
+/// the set and the codes that spec.toml's `registry.codecs` sets, adding a finding for each rule
+/// the file breaks; checks the fields of each kind table of the set's section files; checks each
+/// entry against the kind tables: its identifies is the name of a kind table, its format is one of
+/// that table's formats, and its defined_by names a requirement of the section that holds that
+/// table; and checks that the registry holds an entry of each format of each kind table, with the
+/// table's name as its identifies.
 ///
 /// Where spec.toml doesn't locate a registry, or the file it locates is missing, the set doesn't
 /// hold an entry, so each format of each kind table fails. Where the registry isn't UTF-8 or
@@ -123,9 +300,10 @@ pub fn check(tree: &Tree, config: &Config, set: &Set, findings: &mut Vec<Finding
         named.entry(table.name).or_default().push(table);
     }
     let mut codes: BTreeMap<&str, u32> = BTreeMap::new();
+    let mut codecs: BTreeMap<i64, u32> = BTreeMap::new();
     let mut kinds: BTreeMap<(&str, i64), u32> = BTreeMap::new();
     for entry in &entries {
-        check_entry(file, entry, &identifiers, findings);
+        check_entry(file, entry, &identifiers, config.registry.codecs, findings);
         check_kind(file, entry, &identifiers, &named, findings);
         if let Some(code) = entry.code() {
             match codes.get(code) {
@@ -137,6 +315,21 @@ pub fn check(tree: &Tree, config: &Config, set: &Set, findings: &mut Vec<Finding
                 }
                 None => {
                     codes.insert(code, entry.line);
+                }
+            }
+        }
+        // A codec that isn't a code gets a finding of its own, so the check compares codes alone.
+        if let Some(codec) = entry.codec() {
+            match codecs.get(&codec) {
+                Some(first) => {
+                    let at = entry.line_of("codec");
+                    let codec = hex(codec);
+                    let message =
+                        format!("the codec {codec} is the codec of the entry at line {first} too");
+                    findings.push(Finding::error(RULE, file, at, None, message));
+                }
+                None => {
+                    codecs.insert(codec, entry.line);
                 }
             }
         }
@@ -188,13 +381,18 @@ fn unregistered(tables: &[Kind], reason: &str, findings: &mut Vec<Finding>) {
     }
 }
 
-/// Each entry of the registry of `base` that the registry of `head` removes, or whose identifies,
-/// format or body_length it changes, as a finding of the head's side, with its file's path after
-/// `head:`. An entry is the same in both trees where both hold its code, so a change of its code
-/// removes it. Where the head's registry isn't UTF-8 or doesn't parse, the answer is the
-/// findings of that read, with the file's path after `head:`, since the head doesn't show that it
-/// keeps any entry. A base registry that isn't UTF-8 or doesn't parse isn't compared: the check
-/// of the base tree reports it.
+/// Each entry of the registry of `base` that the registry of `head` removes, or whose form it
+/// changes, or whose identifies, format or body_length it changes, for a text entry, or whose
+/// identifies, format, multihash or digest_length it changes, for a CID entry, as a finding of the
+/// head's side, with its file's path after `head:`. A text entry is the same in both trees where
+/// both hold a text entry of its code, and a CID entry where both hold a CID entry of its codec, so
+/// a change of its code or its codec removes it. An entry whose code or codec the head doesn't
+/// hold changes its form where the head holds an entry of the other form, with a code or a codec,
+/// whose identifies and format are the entry's. Where the head's registry isn't UTF-8 or doesn't
+/// parse, the answer is the findings of that read, with the file's path after `head:`, since the
+/// head doesn't show that it keeps any entry. A base registry that isn't UTF-8 or doesn't parse
+/// isn't compared: the check of the base tree reports it, as it reports an entry of both forms,
+/// which isn't compared either.
 pub(crate) fn kept(base: (&Tree, &Config), head: (&Tree, &Config)) -> Vec<Finding> {
     let Some(base_file) = base.1.paths.registry.as_deref() else {
         return Vec::new();
@@ -221,34 +419,63 @@ pub(crate) fn kept(base: (&Tree, &Config), head: (&Tree, &Config)) -> Vec<Findin
         }
         None => Vec::new(),
     };
-    let by_code: BTreeMap<&str, &Entry> = after
+    let by_identity: BTreeMap<Identity, &Entry> = after
         .iter()
-        .filter_map(|entry| Some((entry.code()?, entry)))
+        .filter_map(|entry| Some((entry.identity()?, entry)))
         .collect();
     let file = format!("head:{}", head_file.unwrap_or(base_file));
     let mut findings = Vec::new();
     for entry in &before {
-        let Some(code) = entry.code() else {
+        let Some(identity) = entry.identity() else {
             continue;
         };
-        let Some(other) = by_code.get(code) else {
-            let line = entry.line;
-            let message = format!(
-                "the change removes the entry of code `{code}`, which the base holds at line {line}"
-            );
-            findings.push(Finding::error(KEPT, &file, 1, None, message));
-            continue;
-        };
-        for key in KEPT_FIELDS {
-            if entry.value(key) != other.value(key) {
-                let message = format!(
-                    "the entry of code `{code}` changes its {key}, which a change of the set \
-                     doesn't change"
-                );
-                let at = other.line_of(key);
-                findings.push(Finding::error(KEPT, &file, at, None, message));
+        let form = entry.form();
+        if let Some(other) = by_identity.get(&identity) {
+            let kept = if form == Form::Cid {
+                CID_KEPT
+            } else {
+                TEXT_KEPT
+            };
+            for key in kept {
+                if entry.value(key) != other.value(key) {
+                    let message = format!(
+                        "the entry of {identity} changes its {key}, which a change of the set \
+                         doesn't change"
+                    );
+                    let at = other.line_of(key);
+                    findings.push(Finding::error(KEPT, &file, at, None, message));
+                }
             }
+            continue;
         }
+        // An entry of the head of the other form, with an identity, whose identifies and format
+        // are the entry's: the entry changes its form, and doesn't only leave the registry.
+        let moved = after.iter().find_map(|other| {
+            let other_identity = other.identity()?;
+            let same = other.form() != form
+                && other.value("identifies") == entry.value("identifies")
+                && other.value("format") == entry.value("format");
+            same.then_some((other, other_identity))
+        });
+        let finding = match moved {
+            Some((other, other_identity)) => {
+                let name = other.form().name();
+                let message = format!(
+                    "the entry of {identity} becomes the {name} of {other_identity}, and a change \
+                     of the set doesn't change an entry's form"
+                );
+                Finding::error(KEPT, &file, other.line, None, message)
+            }
+            None => {
+                let line = entry.line;
+                let message = format!(
+                    "the change removes the entry of {identity}, which the base holds at line \
+                     {line}"
+                );
+                Finding::error(KEPT, &file, 1, None, message)
+            }
+        };
+        findings.push(finding);
     }
     findings.sort_by(|a, b| crate::order(a).cmp(&crate::order(b)));
     findings
@@ -425,34 +652,78 @@ fn formats_of(value: &Value) -> (Vec<i64>, Vec<String>) {
     (formats, problems)
 }
 
-/// Checks one entry's fields: each of the five and no other, and the form of each.
-fn check_entry(file: &str, entry: &Entry, ids: &Identifiers, findings: &mut Vec<Finding>) {
+/// Checks one entry's fields: each field of its form and no other, and the value of each. An entry
+/// that holds the fields of both forms gets a finding that names them, a finding of each field
+/// that neither form holds, and a finding of each of identifies, format and defined_by that it
+/// doesn't hold, and not of a missing field of one form alone, since it doesn't show which of the
+/// two forms it is. Where `codecs` holds, an entry's codec is one of its codes.
+fn check_entry(
+    file: &str,
+    entry: &Entry,
+    ids: &Identifiers,
+    codecs: Option<CodecRange>,
+    findings: &mut Vec<Finding>,
+) {
     let mut error = |line: u32, message: String| {
         findings.push(Finding::error(RULE, file, line, None, message));
     };
+    let form = entry.form();
+    if form == Form::Mixed {
+        let held = |keys: &[&str]| {
+            let held = keys.iter().filter(|key| entry.holds(key));
+            listed(
+                &held.map(|key| format!("`{key}`")).collect::<Vec<_>>(),
+                "and",
+            )
+        };
+        let (text, cid) = (held(TEXT_ONLY), held(CID_ONLY));
+        let message = format!(
+            "the entry holds {text}, of a text entry, and {cid}, of a CID entry, and an entry is \
+             one or the other"
+        );
+        error(entry.line, message);
+    }
     for (key, (line, _)) in &entry.fields {
-        if !FIELDS.contains(&key.as_str()) {
-            error(
-                *line,
-                format!("the entry holds `{key}`, and {UNKNOWN_MESSAGE}"),
-            );
+        if !form.fields().contains(&key.as_str()) {
+            error(*line, form.unknown(key));
         }
     }
-    for key in FIELDS {
-        let Some(value) = entry.value(key) else {
+    for key in form.required() {
+        if !entry.holds(key) {
             error(entry.line, format!("the entry doesn't hold `{key}`"));
-            continue;
-        };
-        let problems = match *key {
+        }
+    }
+    for (key, (line, value)) in &entry.fields {
+        let problems = match key.as_str() {
             "code" => code_problem(value).into_iter().collect(),
             "identifies" => identifies_problem(value).into_iter().collect(),
             "format" => format_problem(value).into_iter().collect(),
             "defined_by" => defined_by_problem(value, ids).into_iter().collect(),
-            _ => body_length_problems(value),
+            "body_length" => body_length_problems(value),
+            "codec" => codec_problem(value, codecs).into_iter().collect(),
+            "multihash" => multihash_problem(value).into_iter().collect(),
+            "digest_length" => {
+                let multihash = entry.value("multihash");
+                digest_length_problem(value, multihash)
+                    .into_iter()
+                    .collect()
+            }
+            _ => Vec::new(),
         };
         for message in problems {
-            error(entry.line_of(key), message);
+            error(*line, message);
         }
+    }
+}
+
+/// The items of a list as a finding states them, with `conjunction` before the last: `a`,
+/// `a and b`, or `a, b and c`.
+fn listed(items: &[String], conjunction: &str) -> String {
+    match items {
+        [rest @ .., last] if !rest.is_empty() => {
+            format!("{} {conjunction} {last}", rest.join(", "))
+        }
+        _ => items.concat(),
     }
 }
 
@@ -545,6 +816,73 @@ fn format_problem(value: &Value) -> Option<String> {
     Some(format!(
         "format is {found}, which isn't a whole number of at least 1"
     ))
+}
+
+/// What a codec breaks: it is a whole number of at least 0, which a multicodec varint holds, and
+/// one of the codes of `codecs`, where spec.toml sets them.
+fn codec_problem(value: &Value, codecs: Option<CodecRange>) -> Option<String> {
+    let codec = match value.as_integer() {
+        Some(codec) if (0..=CODEC_MAX).contains(&codec) => codec,
+        found => {
+            let found = found.map_or_else(|| kind(value).to_string(), |codec| codec.to_string());
+            return Some(format!(
+                "codec is {found}, which isn't a whole number of at least 0"
+            ));
+        }
+    };
+    let range = codecs?;
+    let code = u64::try_from(codec).ok()?;
+    (!range.contains(code)).then(|| {
+        let (codec, min, max) = (hex(codec), range.min, range.max);
+        format!(
+            "codec is {codec}, which isn't one of the codes that spec.toml's `registry.codecs` \
+             sets, {min:#x} to {max:#x}"
+        )
+    })
+}
+
+/// What a multihash breaks: it is the name of a multihash of [`MULTIHASHES`].
+fn multihash_problem(value: &Value) -> Option<String> {
+    let Some(name) = value.as_str() else {
+        let kind = kind(value);
+        return Some(format!(
+            "multihash is {kind}, which isn't the name of a multihash"
+        ));
+    };
+    if MULTIHASHES.iter().any(|(known, _)| *known == name) {
+        return None;
+    }
+    let known: Vec<String> = MULTIHASHES
+        .iter()
+        .map(|(known, code)| format!("`{known}` ({code:#04x})"))
+        .collect();
+    let known = listed(&known, "or");
+    Some(format!("multihash is `{name}`, which isn't {known}"))
+}
+
+/// What a digest_length breaks: it is a whole number of at least 1, 32 where the multihash is
+/// sha2-256, and at most 127 where it is identity, so that the length is one byte of its varint.
+fn digest_length_problem(value: &Value, multihash: Option<&Value>) -> Option<String> {
+    let length = match value.as_integer() {
+        Some(length) if length >= 1 => length,
+        found => {
+            let found = found.map_or_else(|| kind(value).to_string(), |length| length.to_string());
+            return Some(format!(
+                "digest_length is {found}, which isn't a whole number of at least 1"
+            ));
+        }
+    };
+    match multihash.and_then(Value::as_str) {
+        Some("sha2-256") if length != SHA2_256_LENGTH => Some(format!(
+            "digest_length is {length}, which isn't {SHA2_256_LENGTH}, the length of a sha2-256 \
+             digest"
+        )),
+        Some("identity") if length > IDENTITY_MAX => Some(format!(
+            "digest_length is {length}, which is greater than {IDENTITY_MAX}, the longest identity \
+             digest whose length is one byte of its varint"
+        )),
+        _ => None,
+    }
 }
 
 fn defined_by_problem(value: &Value, ids: &Identifiers) -> Option<String> {

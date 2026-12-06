@@ -2,7 +2,8 @@
 //!
 //! The code holds none of these values: the identifier prefix, the paths, the levels, the name
 //! and the RFC numbers of each system, of the contracts and of the foundation, the implementation
-//! terms and the kinds of citation that each binding needs all come from the file.
+//! terms, the kinds of citation that each binding needs and the codes that the registry's codecs
+//! are one of all come from the file.
 
 use std::ops::Range;
 
@@ -36,6 +37,31 @@ pub struct Config {
     /// The kinds of citation that the tracing tool requires of each requirement, by what it
     /// binds.
     pub evidence: Evidence,
+    /// The rules that the set states for the entries of its registry.
+    pub registry: Registry,
+}
+
+/// The rules that the set states for the entries of its registry, from spec.toml's `[registry]`,
+/// beside those that hold for each registry.
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+pub struct Registry {
+    /// The codes that the codec of each CID entry is one of, from `registry.codecs`, where
+    /// spec.toml sets it; where it doesn't, a codec is any code that a multicodec varint holds.
+    pub codecs: Option<CodecRange>,
+}
+
+/// The codes from `min` to `max`, both included.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub struct CodecRange {
+    pub min: u64,
+    pub max: u64,
+}
+
+impl CodecRange {
+    /// Whether the range holds the code.
+    pub fn contains(&self, code: u64) -> bool {
+        self.min <= code && code <= self.max
+    }
 }
 
 /// The kinds of citation that the tracing tool, duvet, requires of a requirement, by what the
@@ -155,6 +181,23 @@ struct Raw {
     implementation_terms: Vec<String>,
     #[serde(default)]
     evidence: Option<RawEvidence>,
+    #[serde(default)]
+    registry: Option<RawRegistry>,
+}
+
+#[derive(Deserialize)]
+#[serde(deny_unknown_fields)]
+struct RawRegistry {
+    codecs: Option<Spanned<RawCodecs>>,
+}
+
+/// The ends of `registry.codecs`, each read as a TOML integer, so that a negative end gets a
+/// finding of its own.
+#[derive(Clone, Copy, Deserialize)]
+#[serde(deny_unknown_fields)]
+struct RawCodecs {
+    min: i64,
+    max: i64,
 }
 
 #[derive(Deserialize)]
@@ -398,6 +441,32 @@ pub fn load(tree: &Tree, findings: &mut Vec<Finding>) -> Option<Config> {
             }
         }
     }
+    let codecs = raw
+        .registry
+        .as_ref()
+        .and_then(|registry| registry.codecs.as_ref());
+    let codecs = codecs.and_then(|codecs| {
+        let at = line(codecs.span());
+        let RawCodecs { min, max } = *codecs.get_ref();
+        let mut error = |message: String| {
+            findings.push(Finding::error(RULE, FILE, at, None, message));
+        };
+        for (key, end) in [("min", min), ("max", max)] {
+            if end < 0 {
+                let message = format!(
+                    "`registry.codecs.{key}` is {end}, which isn't a whole number of at least 0"
+                );
+                error(message);
+            }
+        }
+        let (min, max) = (u64::try_from(min).ok()?, u64::try_from(max).ok()?);
+        if min > max {
+            error(format!(
+                "`registry.codecs` runs from {min:#x} down to {max:#x}"
+            ));
+        }
+        Some(CodecRange { min, max })
+    });
 
     if findings.len() > before {
         return None;
@@ -424,6 +493,7 @@ pub fn load(tree: &Tree, findings: &mut Vec<Finding>) -> Option<Config> {
                 process: evidence.process.map(Spanned::into_inner),
             })
             .unwrap_or_default(),
+        registry: Registry { codecs },
     })
 }
 

@@ -1,0 +1,187 @@
+# The first three entries are the fixture's, and each entry after them breaks one rule of the
+# registry, as its comment says.
+
+[[entry]]
+codec = 0x300001
+identifies = "a workspace"
+format = 1
+multihash = "identity"
+digest_length = 16
+defined_by = "EX-0001-001"
+
+[[entry]]
+codec = 0x300002
+identifies = "a blob"
+format = 1
+multihash = "sha2-256"
+digest_length = 32
+defined_by = "EX-0001-002"
+
+[[entry]]
+code = "g"
+identifies = "a greeting"
+format = 1
+body_length = { min = 8, max = 8 }
+defined_by = "EX-0001-001"
+
+# The code of a text entry beside the codec, multihash and digest_length of a CID entry.
+[[entry]]
+code = "s"
+codec = 0x300010
+identifies = "a session"
+format = 1
+multihash = "identity"
+digest_length = 16
+defined_by = "EX-0001-001"
+
+# The body_length of a text entry beside the digest_length of a CID entry, and a field of neither.
+[[entry]]
+identifies = "a node"
+format = 1
+body_length = { min = 8, max = 8 }
+digest_length = 16
+defined_by = "EX-0001-001"
+status = "planned"
+
+# A field other than the six.
+[[entry]]
+codec = 0x300011
+identifies = "a run"
+format = 1
+multihash = "identity"
+digest_length = 16
+defined_by = "EX-0001-001"
+status = "planned"
+
+# Without multihash.
+[[entry]]
+codec = 0x300012
+identifies = "an event"
+format = 1
+digest_length = 16
+defined_by = "EX-0001-001"
+
+# Without codec.
+[[entry]]
+identifies = "an agent"
+format = 1
+multihash = "identity"
+digest_length = 16
+defined_by = "EX-0001-001"
+
+# The codec of the first entry, written in decimal.
+[[entry]]
+codec = 3145729
+identifies = "a queue"
+format = 1
+multihash = "identity"
+digest_length = 16
+defined_by = "EX-0001-001"
+
+# A codec less than 0.
+[[entry]]
+codec = -1
+identifies = "a graph"
+format = 1
+multihash = "identity"
+digest_length = 16
+defined_by = "EX-0001-001"
+
+# A codec that is a text.
+[[entry]]
+codec = "0x300013"
+identifies = "a task"
+format = 1
+multihash = "identity"
+digest_length = 16
+defined_by = "EX-0001-001"
+
+# A codec above spec.toml's `registry.codecs`.
+[[entry]]
+codec = 0x400000
+identifies = "a lease"
+format = 1
+multihash = "identity"
+digest_length = 16
+defined_by = "EX-0001-001"
+
+# A codec below spec.toml's `registry.codecs`, multicodec's own code of raw bytes.
+[[entry]]
+codec = 0x55
+identifies = "a chunk"
+format = 1
+multihash = "sha2-256"
+digest_length = 32
+defined_by = "EX-0001-002"
+
+# A multihash that partimento doesn't know.
+[[entry]]
+codec = 0x300014
+identifies = "a page"
+format = 1
+multihash = "md5"
+digest_length = 16
+defined_by = "EX-0001-002"
+
+# A multihash that is its code, and not its name.
+[[entry]]
+codec = 0x300015
+identifies = "a tree"
+format = 1
+multihash = 0x12
+digest_length = 32
+defined_by = "EX-0001-002"
+
+# A digest_length of 0.
+[[entry]]
+codec = 0x300016
+identifies = "a commit"
+format = 1
+multihash = "identity"
+digest_length = 0
+defined_by = "EX-0001-001"
+
+# A digest_length that is a text.
+[[entry]]
+codec = 0x300017
+identifies = "a branch"
+format = 1
+multihash = "identity"
+digest_length = "16"
+defined_by = "EX-0001-001"
+
+# A sha2-256 digest of 16 bytes.
+[[entry]]
+codec = 0x300018
+identifies = "a patch"
+format = 1
+multihash = "sha2-256"
+digest_length = 16
+defined_by = "EX-0001-002"
+
+# An identity digest of 128 bytes, whose length doesn't fit in one byte of its varint.
+[[entry]]
+codec = 0x300019
+identifies = "a token"
+format = 1
+multihash = "identity"
+digest_length = 128
+defined_by = "EX-0001-001"
+
+# The identifies and the format of the text entry `g`.
+[[entry]]
+codec = 0x30001a
+identifies = "a greeting"
+format = 1
+multihash = "identity"
+digest_length = 16
+defined_by = "EX-0001-001"
+
+# A format that the kind `a workspace` doesn't list.
+[[entry]]
+codec = 0x30001b
+identifies = "a workspace"
+format = 2
+multihash = "identity"
+digest_length = 16
+defined_by = "EX-0001-001"

@@ -1,0 +1,34 @@
+[section]
+anchor = "identifiers"
+title = "Identifiers"
+problem = "An identifier that doesn't say what it identifies has to be looked up before it resolves."
+motivation = "An identifier whose codec names its kind resolves without a lookup."
+prose = "An identifier is a CIDv1 whose codec names the kind of record that it identifies."
+
+[[kind]]
+name = "a workspace"
+formats = [1]
+
+[[kind]]
+name = "a blob"
+formats = [1]
+
+[[kind]]
+name = "a greeting"
+formats = [1]
+
+[[requirement]]
+binds_to = "system"
+rationale = "The tests need this requirement."
+id = "EX-0001-001"
+level = "MUST"
+polarity = "required"
+statement = "The identifier of a workspace MUST hold, under the identity multihash, a UUIDv7."
+
+[[requirement]]
+binds_to = "system"
+rationale = "The tests need this requirement."
+id = "EX-0001-002"
+level = "MUST"
+polarity = "required"
+statement = "The identifier of a blob MUST hold, under the sha2-256 multihash, the digest of its bytes."

@@ -1,5 +1,5 @@
 error[registry] registry/identifiers.toml:13: identifies is `a farewell`, which isn't a kind table's name
-error[registry] registry/identifiers.toml:17: the entry holds `status`, and an entry holds only code, identifies, format, body_length and defined_by
+error[registry] registry/identifiers.toml:17: the entry holds `status`, and a text entry holds only code, identifies, format, body_length and defined_by
 error[registry] registry/identifiers.toml:20: the entry doesn't hold `defined_by`
 error[registry] registry/identifiers.toml:22: identifies is `a reply`, which isn't a kind table's name
 error[registry] registry/identifiers.toml:29: identifies is `a name`, which isn't a kind table's name

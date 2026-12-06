@@ -231,9 +231,10 @@ pub fn check_cached<B: solver::Backend + Default, C: Cache>(
 /// Each requirement added, changed and retired from `base` to `head`, two trees of one set, in
 /// the order of its identifier; or, where either tree fails a format rule, each finding that
 /// fails, the base's first, with its file's path after the tree's side, `base:` or `head:`; or,
-/// where both pass and the head removes an entry of the base's registry or changes its
-/// identifies, format or body_length, a finding of each such entry, with its file's path after
-/// `head:`; or, where both pass and the head's registry isn't UTF-8 or doesn't parse, the
+/// where both pass and the head removes an entry of the base's registry, or changes its form, or
+/// changes the identifies, format or body_length of a text entry or the identifies, format,
+/// multihash or digest_length of a CID entry, a finding of each such entry, with its file's path
+/// after `head:`; or, where both pass and the head's registry isn't UTF-8 or doesn't parse, the
 /// findings of its read, with its file's path after `head:`; or, where the change adds, changes
 /// or retires a requirement of a contract RFC that both trees hold and the RFC's
 /// `contract_version` in the head isn't greater than in the base, a finding of

@@ -1,0 +1,35 @@
+error[registry] registry/identifiers.toml:28: the entry holds `code`, of a text entry, and `codec`, `multihash` and `digest_length`, of a CID entry, and an entry is one or the other
+error[registry] registry/identifiers.toml:31: identifies is `a session`, which isn't a kind table's name
+error[registry] registry/identifiers.toml:38: the entry holds `body_length`, of a text entry, and `digest_length`, of a CID entry, and an entry is one or the other
+error[registry] registry/identifiers.toml:39: identifies is `a node`, which isn't a kind table's name
+error[registry] registry/identifiers.toml:44: the entry holds `status`, which neither a text entry nor a CID entry holds
+error[registry] registry/identifiers.toml:49: identifies is `a run`, which isn't a kind table's name
+error[registry] registry/identifiers.toml:54: the entry holds `status`, and a CID entry holds only codec, identifies, format, multihash, digest_length and defined_by
+error[registry] registry/identifiers.toml:57: the entry doesn't hold `multihash`
+error[registry] registry/identifiers.toml:59: identifies is `an event`, which isn't a kind table's name
+error[registry] registry/identifiers.toml:65: the entry doesn't hold `codec`
+error[registry] registry/identifiers.toml:66: identifies is `an agent`, which isn't a kind table's name
+error[registry] registry/identifiers.toml:74: the codec 0x300001 is the codec of the entry at line 4 too
+error[registry] registry/identifiers.toml:75: identifies is `a queue`, which isn't a kind table's name
+error[registry] registry/identifiers.toml:83: codec is -1, which isn't a whole number of at least 0
+error[registry] registry/identifiers.toml:84: identifies is `a graph`, which isn't a kind table's name
+error[registry] registry/identifiers.toml:92: codec is a text, which isn't a whole number of at least 0
+error[registry] registry/identifiers.toml:93: identifies is `a task`, which isn't a kind table's name
+error[registry] registry/identifiers.toml:101: codec is 0x400000, which isn't one of the codes that spec.toml's `registry.codecs` sets, 0x300000 to 0x3fffff
+error[registry] registry/identifiers.toml:102: identifies is `a lease`, which isn't a kind table's name
+error[registry] registry/identifiers.toml:110: codec is 0x55, which isn't one of the codes that spec.toml's `registry.codecs` sets, 0x300000 to 0x3fffff
+error[registry] registry/identifiers.toml:111: identifies is `a chunk`, which isn't a kind table's name
+error[registry] registry/identifiers.toml:120: identifies is `a page`, which isn't a kind table's name
+error[registry] registry/identifiers.toml:122: multihash is `md5`, which isn't `identity` (0x00) or `sha2-256` (0x12)
+error[registry] registry/identifiers.toml:129: identifies is `a tree`, which isn't a kind table's name
+error[registry] registry/identifiers.toml:131: multihash is an integer, which isn't the name of a multihash
+error[registry] registry/identifiers.toml:138: identifies is `a commit`, which isn't a kind table's name
+error[registry] registry/identifiers.toml:141: digest_length is 0, which isn't a whole number of at least 1
+error[registry] registry/identifiers.toml:147: identifies is `a branch`, which isn't a kind table's name
+error[registry] registry/identifiers.toml:150: digest_length is a text, which isn't a whole number of at least 1
+error[registry] registry/identifiers.toml:156: identifies is `a patch`, which isn't a kind table's name
+error[registry] registry/identifiers.toml:159: digest_length is 16, which isn't 32, the length of a sha2-256 digest
+error[registry] registry/identifiers.toml:165: identifies is `a token`, which isn't a kind table's name
+error[registry] registry/identifiers.toml:168: digest_length is 128, which is greater than 127, the longest identity digest whose length is one byte of its varint
+error[registry] registry/identifiers.toml:172: the entry at line 20 holds the same identifies and format
+error[registry] registry/identifiers.toml:184: format is 2, which isn't one of the formats of the kind `a workspace`

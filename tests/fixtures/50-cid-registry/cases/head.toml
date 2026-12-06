@@ -1,0 +1,26 @@
+# The base's workspace entry with another digest_length, without the blob entry, its text entry
+# `g` as a CID entry, and a new CID entry of a session.
+
+[[entry]]
+codec = 0x300001
+identifies = "a workspace"
+format = 1
+multihash = "identity"
+digest_length = 20
+defined_by = "EX-0001-001"
+
+[[entry]]
+codec = 0x300003
+identifies = "a greeting"
+format = 1
+multihash = "identity"
+digest_length = 16
+defined_by = "EX-0001-001"
+
+[[entry]]
+codec = 0x300004
+identifies = "a session"
+format = 1
+multihash = "identity"
+digest_length = 16
+defined_by = "EX-0001-002"
