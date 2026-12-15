@@ -420,6 +420,33 @@ require = ["implementation", "test"]
 Run `partimento render` after each change of the sources, and commit the generated files with
 them: `partimento check` reports each generated file that differs from what the render writes.
 
+## partimento requirements
+
+```text
+partimento requirements [--root <dir>] [--path-prefix <repo-relative-dir>]
+```
+
+Exports a JSON artifact with `format: "partimento-requirements"`, `schema_version: 1` and a
+`requirements` array in identifier order. It reads `spec.toml` and the RFC TOMLs, not the rendered
+Markdown, generated requirement files, or registry. It writes no files; redirect stdout to save
+the artifact.
+
+- `id`: the full requirement identifier as declared.
+- `target`: the generated section path and explicit anchor used by existing citations. The target
+  is an identity for citation matching; the generated file does not need to exist.
+- `statement`: the exact decoded TOML statement, including any surrounding whitespace. The
+  legacy rendered quote trims surrounding whitespace.
+- `level`: the requirement's normative level.
+- `require`: the citation kinds required for this item. `null` means no policy was configured
+  for its binding; `[]` means explicitly exempt.
+- `source`: the original TOML `path` and one-based `line` of the `[[requirement]]` header.
+
+Paths are relative to the specification root by default. For an embedded specification use
+`--path-prefix` to make both paths relative to the enclosing repository. The artifact is
+requirements data, not a Duvet report or a successful citation/coverage verdict. A format-rule
+failure exits with 1, prints findings to stderr, and emits no artifact. Argument or read errors
+exit with 2.
+
 ## partimento diff
 
 ```text
@@ -465,8 +492,9 @@ fn passes(tree: &Tree) -> bool {
 ```
 
 `render` returns a tree of the generated files, `plan` the files a render of a tree writes and
-removes, `diff` the changes between two trees, and `check_cached` runs a check with a `Cache` of
-its own.
+removes, `requirements` the original TOML requirements and their citation policies, and `diff`
+the changes between two trees. `json::requirements` serializes the requirements artifact, and
+`check_cached` runs a check with a `Cache` of its own.
 
 ## Features
 

@@ -153,3 +153,81 @@ fn a_kind_that_duvet_does_not_know_and_a_repeated_kind_are_refused_at_their_line
     ];
     assert_eq!(found, expected);
 }
+
+#[test]
+fn direct_export_preserves_identity_policy_and_original_locations() {
+    let evidence = "\n[evidence]\nsystem = [\"implementation\", \"test\"]\nprocess = []\n";
+    let source = tree(evidence);
+    assert!(source.files.keys().all(|path| !path.ends_with(".md")));
+    let items = partimento::requirements(&source).unwrap();
+    let rendered = partimento::render(&source).unwrap();
+    let artifact: serde_json::Value =
+        serde_json::from_str(&partimento::json::requirements(&items, "module/spec")).unwrap();
+    assert_eq!(artifact["format"], "partimento-requirements");
+    assert_eq!(artifact["schema_version"], 1);
+    let records = artifact["requirements"].as_array().unwrap();
+    assert_eq!(records.len(), 2);
+
+    for (i, (path, id)) in [(SYSTEM_FILE, "EX-0001-001"), (PROCESS_FILE, "EX-0001-002")]
+        .into_iter()
+        .enumerate()
+    {
+        let legacy: toml::Value = toml::from_str(&file(&rendered, path)).unwrap();
+        let legacy_spec = &legacy["spec"][0];
+        let record = &records[i];
+        assert_eq!(record["id"], id);
+        assert_eq!(
+            record["target"],
+            format!("module/spec/{}", legacy["target"].as_str().unwrap())
+        );
+        assert_eq!(record["level"], legacy_spec["level"].as_str().unwrap());
+        assert_eq!(record["statement"], legacy_spec["quote"].as_str().unwrap());
+        assert_eq!(
+            record["require"],
+            serde_json::to_value(&legacy_spec["require"]).unwrap()
+        );
+        let path = "rfcs/0001-rules/01-rules.toml";
+        assert_eq!(record["source"]["path"], format!("module/spec/{path}"));
+        let line = record["source"]["line"].as_u64().unwrap() as usize;
+        assert_eq!(SECTION.lines().nth(line - 1), Some("[[requirement]]"));
+        assert_eq!(
+            SECTION.lines().nth(line + 2),
+            Some(format!("id = \"{id}\"").as_str())
+        );
+    }
+
+    let no_policy = partimento::requirements(&tree("")).unwrap();
+    assert_eq!(no_policy[0].require, None);
+    assert_eq!(items[1].require, Some(Vec::new()));
+    let mut expected = items.clone();
+    expected[0].require = Some(vec!["proof".into()]);
+    let changed =
+        partimento::requirements(&tree("\n[evidence]\nsystem = [\"proof\"]\nprocess = []\n"))
+            .unwrap();
+    assert_eq!(changed, expected);
+    assert_ne!(
+        partimento::json::requirements(&changed, ""),
+        partimento::json::requirements(&items, "")
+    );
+}
+
+#[test]
+fn direct_export_retains_parsed_statement_whitespace_and_escaping() {
+    let mut input = tree("");
+    input.files.insert(
+        "rfcs/0001-rules/01-rules.toml".into(),
+        ByteVec::from(SECTION.replace(
+            "\"The program MUST answer each question.\"",
+            "\"  The program MUST answer each \\\"question\\\".  \"",
+        )),
+    );
+    let items = partimento::requirements(&input).unwrap();
+    assert_eq!(
+        items[0].statement,
+        "  The program MUST answer each \"question\".  "
+    );
+    let json: serde_json::Value =
+        serde_json::from_str(&partimento::json::requirements(&items, "")).unwrap();
+    assert_eq!(json["requirements"][0]["statement"], items[0].statement);
+    assert!(json["requirements"][0]["require"].is_null());
+}

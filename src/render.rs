@@ -16,7 +16,8 @@ use std::fmt::Write as _;
 
 use crate::config;
 use crate::model::{Field, Set};
-use crate::{artifact, Binding, ByteVec, Cache, Finding, Severity, Tree};
+pub(crate) use crate::requirements::Fields as Requirement;
+use crate::{artifact, ByteVec, Cache, Finding, Severity, Tree};
 
 /// The rule of the findings [`drift`] reports.
 pub const DRIFT: &str = "drift";
@@ -55,17 +56,6 @@ pub struct Section<'a> {
     pub requirements: Vec<Requirement<'a>>,
 }
 
-/// A requirement of a section to render.
-#[derive(Clone, Debug)]
-pub struct Requirement<'a> {
-    pub id: &'a str,
-    pub level: &'a str,
-    pub statement: &'a str,
-    /// The kinds of citation the requirement needs, where spec.toml's `[evidence]` states them
-    /// for what it binds.
-    pub require: Option<&'a [String]>,
-}
-
 /// The generated files, and the identifier of each requirement file among them.
 #[derive(Clone, Debug, Default, PartialEq, Eq)]
 pub struct Generated {
@@ -81,23 +71,14 @@ pub fn sections<'a>(set: &'a Set, evidence: &'a config::Evidence) -> Vec<Section
     let mut sections = Vec::new();
     for rfc in &set.rfcs {
         for section in &rfc.sections {
-            let file = last_part(&section.file);
             let requirements = section
                 .requirements
                 .iter()
-                .map(|block| Requirement {
-                    id: block.text("id").unwrap_or_default(),
-                    level: block.text("level").unwrap_or_default(),
-                    statement: block.text("statement").unwrap_or_default(),
-                    require: evidence.of(match block.text("binds_to") {
-                        Some("process") => Binding::Process,
-                        _ => Binding::System,
-                    }),
-                })
+                .map(|block| Requirement::of(block, evidence))
                 .collect();
             sections.push(Section {
                 rfc: last_part(&rfc.dir),
-                name: file.strip_suffix(".toml").unwrap_or(file),
+                name: section_name(&section.file),
                 anchor: string(section.field("anchor")),
                 title: string(section.field("title")),
                 prose: string(section.field("prose")),
@@ -116,16 +97,28 @@ fn string(field: Option<&Field>) -> &str {
 }
 
 /// The last part of a path, after its last `/`.
-fn last_part(path: &str) -> &str {
+pub(crate) fn last_part(path: &str) -> &str {
     path.rsplit('/').next().unwrap_or(path)
+}
+
+pub(crate) fn section_name(path: &str) -> &str {
+    let file = last_part(path);
+    file.strip_suffix(".toml").unwrap_or(file)
+}
+
+pub(crate) fn section_path(rendered: &str, rfc: &str, section: &str) -> String {
+    join(rendered, &[rfc, &format!("{section}.md")])
+}
+
+pub(crate) fn target(text_path: &str, id: &str) -> String {
+    format!("{text_path}#{id}")
 }
 
 /// Renders every section, in the order given.
 pub fn generate(paths: Paths<'_>, sections: &[Section<'_>]) -> Generated {
     let mut generated = Generated::default();
     for section in sections {
-        let name = format!("{}.md", section.name);
-        let text_path = join(paths.rendered, &[section.rfc, name.as_str()]);
+        let text_path = section_path(paths.rendered, section.rfc, section.name);
         for requirement in &section.requirements {
             let file = format!("{}.toml", requirement.id);
             let parts = [section.rfc, section.name, file.as_str()];
@@ -183,7 +176,7 @@ pub fn text(section: &Section<'_>) -> String {
 /// The requirement file of a requirement whose section's text is at `text_path`.
 pub fn requirement_file(text_path: &str, requirement: &Requirement<'_>) -> String {
     let mut file = String::from("target = ");
-    basic_string(&mut file, &format!("{text_path}#{}", requirement.id));
+    basic_string(&mut file, &target(text_path, requirement.id));
     file.push_str("\n\n[[spec]]\nlevel = ");
     basic_string(&mut file, requirement.level);
     file.push_str("\nquote = ");

@@ -9,6 +9,10 @@
 //! RFC, its section file, its level and its polarity, and each formula and condition, with the
 //! requirement, the file and the line it comes from.
 //!
+//! `partimento requirements [--root <dir>] [--path-prefix <repo-relative-dir>]` prints the
+//! requirements artifact as JSON without reading or writing any generated files. A format-rule
+//! failure prints findings to stderr and exits with 1 without emitting an artifact.
+//!
 //! `partimento diff <base> <head> [--format text|json]` prints each requirement added, changed or
 //! retired from the tree at `<base>` to the tree at `<head>`, then each contract RFC whose
 //! `contract_version` differs between them, and exits with 0. Where either tree
@@ -42,6 +46,7 @@ const USAGE: &str = concat!(
     "usage: partimento check [--root <dir>] [--format text|json] [--final] [--cache <dir>]\n",
     "                        [--formulas <file>]\n",
     "       partimento render [--root <dir>] [--format text|json]\n",
+    "       partimento requirements [--root <dir>] [--path-prefix <repo-relative-dir>]\n",
     "       partimento diff <base> <head> [--format text|json]",
 );
 
@@ -57,6 +62,8 @@ enum Command {
     Check(PathBuf, Options, Option<PathBuf>, Option<PathBuf>),
     /// `render`, of the tree at a root.
     Render(PathBuf),
+    /// `requirements`, from the source tree at a root, with an optional path prefix.
+    Requirements(PathBuf, String),
     /// `diff`, from the tree at a base to the tree at a head.
     Diff(PathBuf, PathBuf),
 }
@@ -106,6 +113,16 @@ fn run(args: &Args) -> Result<ExitCode, String> {
             }
         }
         Command::Render(root) => return render(root, &read_tree(root)?, args.format),
+        Command::Requirements(root, prefix) => {
+            let tree = read_tree_with_generated(root, false)?;
+            match partimento::requirements(&tree) {
+                Ok(items) => (json::requirements(&items, prefix) + "\n", false),
+                Err(findings) => {
+                    eprint!("{}", findings_output(&findings, Format::Text));
+                    return Ok(ExitCode::from(1));
+                }
+            }
+        }
     };
     print!("{output}");
     Ok(ExitCode::from(u8::from(failed)))
@@ -115,6 +132,7 @@ fn parse_args(mut args: impl Iterator<Item = String>) -> Result<Args, String> {
     match args.next().as_deref() {
         Some("check") => parse_check(args),
         Some("render") => parse_render(args),
+        Some("requirements") => parse_requirements(args),
         Some("diff") => parse_diff(args),
         Some(command) => Err(format!("`{command}` isn't a command")),
         None => Err("the command is missing".to_string()),
@@ -167,6 +185,39 @@ fn parse_render(mut args: impl Iterator<Item = String>) -> Result<Args, String> 
     }
     let command = Command::Render(root);
     Ok(Args { command, format })
+}
+
+fn parse_requirements(mut args: impl Iterator<Item = String>) -> Result<Args, String> {
+    let mut root = PathBuf::from(".");
+    let mut prefix = String::new();
+    while let Some(arg) = args.next() {
+        match arg.as_str() {
+            "--root" => {
+                let dir = args.next().filter(|value| !value.starts_with("--"));
+                root = PathBuf::from(dir.ok_or("--root needs a directory")?);
+            }
+            "--path-prefix" => {
+                prefix = args.next().ok_or("--path-prefix needs a directory")?;
+                if prefix.starts_with("--")
+                    || prefix.contains(['\\', '#', ':'])
+                    || prefix.chars().any(char::is_control)
+                    || prefix
+                        .split('/')
+                        .any(|part| matches!(part, "" | "." | ".."))
+                {
+                    return Err(
+                        "--path-prefix needs a normalized repository-relative directory".into(),
+                    );
+                }
+            }
+            _ => return Err(format!("`{arg}` isn't an argument of `requirements`")),
+        }
+    }
+    let command = Command::Requirements(root, prefix);
+    Ok(Args {
+        command,
+        format: Format::Json,
+    })
 }
 
 fn parse_diff(mut args: impl Iterator<Item = String>) -> Result<Args, String> {
@@ -315,6 +366,10 @@ impl Cache for DiskCache {
 /// Reads spec.toml, each file under the set's directories that spec.toml lists, and the registry
 /// where spec.toml locates one.
 fn read_tree(root: &Path) -> Result<Tree, String> {
+    read_tree_with_generated(root, true)
+}
+
+fn read_tree_with_generated(root: &Path, include_generated: bool) -> Result<Tree, String> {
     let mut tree = Tree::default();
     let spec = root.join(config::FILE);
     if is_link(&spec) {
@@ -329,7 +384,12 @@ fn read_tree(root: &Path) -> Result<Tree, String> {
         return Ok(tree);
     };
     let paths = &config.paths;
-    for dir in [&paths.rfcs, &paths.rendered, &paths.requirements] {
+    let dirs: &[&str] = if include_generated {
+        &[&paths.rfcs, &paths.rendered, &paths.requirements]
+    } else {
+        &[&paths.rfcs]
+    };
+    for dir in dirs {
         // A link at any part of the path, and not only at its last, would take the read outside
         // the tree, so each part is checked from the root.
         let mut part = root.to_path_buf();
@@ -341,8 +401,10 @@ fn read_tree(root: &Path) -> Result<Tree, String> {
         }
         read_dir(root, dir, &mut tree.files)?;
     }
-    if let Some(file) = &paths.registry {
-        read_file(root, file, &mut tree.files)?;
+    if include_generated {
+        if let Some(file) = &paths.registry {
+            read_file(root, file, &mut tree.files)?;
+        }
     }
     Ok(tree)
 }

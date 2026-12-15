@@ -19,6 +19,7 @@ pub mod logic;
 pub mod model;
 pub mod registry;
 mod render;
+mod requirements;
 pub mod rules;
 pub mod solver;
 mod source;
@@ -27,6 +28,7 @@ mod source;
 compile_error!("enable a solver backend: the `batsat` feature or the `varisat` feature");
 
 pub use diff::{Binding, Change, ChangeKind, VersionChange, VERSION_RAISED};
+pub use requirements::{requirements, Requirement, RequirementSource};
 
 /// The files of a specification tree, by their paths relative to its root, with `/` between the
 /// parts of a path.
