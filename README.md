@@ -324,7 +324,7 @@ with 1.
 
 ```text
 partimento check [--root <dir>] [--format text|json] [--final] [--cache <dir>]
-                 [--formulas <file>]
+                 [--formulas <file>] [--solve]
 ```
 
 `check` reads the tree at `--root`, the current directory where it is left out, and prints
@@ -350,11 +350,9 @@ the requirement's part. The check runs:
   of each entry, its fields and their values, each codec against `registry.codecs`, that each
   entry matches a kind table, and that the registry holds an entry of each format of each kind
   table;
-- the checks of the requirements: that their formulas hold together, which a SAT solver decides,
-  with a smallest set of requirements that can't hold together where they don't; that each
-  condition can hold while the rest of the set does; each relation's target; the boundary
-  between systems; cycles of `implies` and `refines`; a required requirement whose relations
-  lead to a forbidden one; and the bounds of each parameter;
+- the checks of the requirements: relation targets, system boundaries, relation cycles, a
+  required requirement whose relations lead to a forbidden one, formula and composition syntax,
+  and parameter bounds;
 - that each generated file matches what `partimento render` writes from the sources, where the
   format rules pass.
 
@@ -368,13 +366,15 @@ wrong or a file can't be read or written.
 - `--cache <dir>` keeps what the check builds from each section file in `<dir>`, a file for
   each key, and reads it back in later checks. A check returns the same findings with the cache
   and without it.
-- `--formulas <file>` writes the formula set that the consistency checks read to `<file>` as
-  JSON before it prints the findings: an object with the arrays `atoms`, `formulas` and
-  `conditions`. Each atom holds its `id`, `rfc`, `section`, `level` and `polarity`, `null` where
-  its requirement doesn't hold the field. Each formula holds its `formula`, an object whose one
-  key is its kind, `atom`, `not`, `and`, `or`, `implies` or `iff`; its `origin`, the
+- `--formulas <file>` exports the formula set for external tools as JSON with the arrays
+  `atoms`, `formulas` and `conditions`. Each atom holds its `id`, `rfc`, `section`, `level` and
+  `polarity`, `null` where its requirement doesn't hold the field. Each formula holds its `formula`, an
+  object whose one key is its kind, `atom`, `not`, `and`, `or`, `implies` or `iff`; its `origin`, the
   `requirement`, `file` and `line` it comes from; and its `relation`, the `kind` and `target` of
   the relation it states, or `null`. Each condition holds its `atom` and its `origin`.
+- `--solve` is deprecated. With an explicitly enabled solver feature, it also checks formula
+  consistency and condition vacuity. Ordinary checks do not run a solver or prove the
+  requirements; use external proofs for that.
 
 ## partimento render
 
@@ -494,16 +494,13 @@ fn passes(tree: &Tree) -> bool {
 `render` returns a tree of the generated files, `plan` the files a render of a tree writes and
 removes, `requirements` the original TOML requirements and their citation policies, and `diff`
 the changes between two trees. `json::requirements` serializes the requirements artifact, and
-`check_cached` runs a check with a `Cache` of its own.
+`check_default_cached` runs the same solver-free check with a supplied `Cache`.
 
 ## Features
 
 - `cli`, on by default: the `partimento` program.
-- `batsat`, on by default: the [batsat](https://crates.io/crates/batsat) SAT solver.
-- `varisat`: the [varisat](https://crates.io/crates/varisat) SAT solver.
-
-The library needs `batsat` or `varisat`. `check_default` uses batsat where its feature is on,
-and varisat otherwise; `check` takes the backend as a type parameter.
+- `batsat` and `varisat`, both off by default: optional backends for deprecated solver checks.
+  For example, build with `cargo build --features batsat` to use `partimento check --solve`.
 
 ## License
 

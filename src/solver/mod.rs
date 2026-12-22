@@ -2,7 +2,7 @@
 //!
 //! The checks see [`Lit`], [`Answer`] and [`Backend`] alone, never a backend's own types, so
 //! another solver replaces a backend without a change to any check. Each backend is behind a
-//! feature of its own: `batsat`, which the default features select, and `varisat`.
+//! feature of its own: `batsat` or `varisat`. Ordinary checks do not call a solver.
 
 #[cfg(feature = "batsat")]
 mod batsat;

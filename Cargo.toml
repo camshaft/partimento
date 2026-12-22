@@ -9,10 +9,10 @@ repository = "https://github.com/camshaft/partimento"
 readme = "README.md"
 
 [features]
-default = ["cli", "batsat"]
+default = ["cli"]
 # The command, src/main.rs.
 cli = []
-# The solver backends, each behind its own feature: batsat by default, varisat beside it.
+# Legacy solver backends; ordinary checks do not use them.
 batsat = ["dep:batsat"]
 varisat = ["dep:varisat"]
 

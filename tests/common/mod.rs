@@ -15,6 +15,17 @@ pub struct Fixture {
     pub expected: &'static str,
 }
 
+/// A fixture's findings with the legacy solver diagnostics omitted.
+pub fn without_solver(expected: &str) -> String {
+    expected
+        .split_inclusive('\n')
+        .filter(|line| {
+            !line.starts_with("error[unsatisfiable]")
+                && !line.starts_with("error[condition-vacuous]")
+        })
+        .collect()
+}
+
 /// One file of a fixture's tree, by its path in the tree and its text.
 macro_rules! embed {
     ($name:literal, $path:literal) => {

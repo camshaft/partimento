@@ -1,6 +1,4 @@
-//! The formula set a check returns beside its findings, read through the library under each
-//! enabled solver backend and, with the `cli` feature, through `check --formulas`, which writes
-//! it as JSON.
+//! The formula set returned by the solver-free check and written by `check --formulas`.
 //!
 //! The files of each fixture are embedded at compile time, so the library's tests read no file
 //! and run on wasm32 too.
@@ -8,9 +6,9 @@
 #[macro_use]
 mod common;
 
-use common::{lines, tree, Fixture};
+use common::{lines, tree, without_solver, Fixture};
 use partimento::logic::{Atom, FormulaSet};
-use partimento::{Options, Report, Tree};
+use partimento::{Options, Tree};
 
 const RELATION: Fixture = fixture!("03-unresolved-relation");
 const CONDITION: Fixture = fixture!("09-vacuous-condition");
@@ -28,25 +26,6 @@ fn rendered(fixture: &Fixture) -> Tree {
         tree.files.extend(generated.files);
     }
     tree
-}
-
-/// A check of a tree under one backend.
-type Check = fn(&Tree, &Options) -> Report;
-
-/// Each enabled backend by its name.
-fn backends() -> Vec<(&'static str, Check)> {
-    let mut backends: Vec<(&'static str, Check)> = Vec::new();
-    #[cfg(feature = "batsat")]
-    {
-        use partimento::solver::Batsat;
-        backends.push(("batsat", partimento::check::<Batsat>));
-    }
-    #[cfg(feature = "varisat")]
-    {
-        use partimento::solver::Varisat;
-        backends.push(("varisat", partimento::check::<Varisat>));
-    }
-    backends
 }
 
 /// A required requirement of RFC 0001's greeting section, at that level.
@@ -104,122 +83,110 @@ fn condition_lines(set: &FormulaSet) -> Vec<String> {
 #[test]
 fn each_relation_states_a_formula_with_its_kind_and_its_target() {
     let tree = rendered(&RELATION);
-    for (backend, check) in backends() {
-        let report = check(&tree, &Options::default());
-        assert_eq!(lines(&report), RELATION.expected, "{backend}");
-        let atoms = [
-            held("EX-0001-001", "MUST"),
-            held("EX-0001-002", "SHOULD"),
-            unheld("EX-0001-009", 1),
-            unheld("EX-0002-001", 2),
-        ];
-        assert_eq!(report.formulas.atoms, atoms, "{backend}");
-        let formulas = [
-            "10 EX-0001-001: EX-0001-001",
-            "14 EX-0001-001: (EX-0001-001 -> EX-0001-009) (depends_on EX-0001-009)",
-            "19 EX-0001-002: EX-0001-002",
-            "23 EX-0001-002: (EX-0001-002 -> EX-0002-001) (depends_on EX-0002-001)",
-        ];
-        assert_eq!(formula_lines(&report.formulas), formulas, "{backend}");
-        assert!(report.formulas.conditions.is_empty(), "{backend}");
-    }
+    let report = partimento::check_default(&tree, &Options::default());
+    assert_eq!(lines(&report), without_solver(RELATION.expected));
+    let atoms = [
+        held("EX-0001-001", "MUST"),
+        held("EX-0001-002", "SHOULD"),
+        unheld("EX-0001-009", 1),
+        unheld("EX-0002-001", 2),
+    ];
+    assert_eq!(report.formulas.atoms, atoms);
+    let formulas = [
+        "10 EX-0001-001: EX-0001-001",
+        "14 EX-0001-001: (EX-0001-001 -> EX-0001-009) (depends_on EX-0001-009)",
+        "19 EX-0001-002: EX-0001-002",
+        "23 EX-0001-002: (EX-0001-002 -> EX-0002-001) (depends_on EX-0002-001)",
+    ];
+    assert_eq!(formula_lines(&report.formulas), formulas);
+    assert!(report.formulas.conditions.is_empty());
 }
 
 #[test]
 fn a_composition_logic_and_a_condition_state_their_formulas() {
     let tree = rendered(&CONDITION);
-    for (backend, check) in backends() {
-        let report = check(&tree, &Options::default());
-        assert_eq!(lines(&report), CONDITION.expected, "{backend}");
-        let atoms = [
-            held("EX-0001-001", "MUST"),
-            held("EX-0001-002", "SHOULD"),
-            held("EX-0001-003", "MAY"),
-            held("EX-0001-004", "SHOULD"),
-        ];
-        assert_eq!(report.formulas.atoms, atoms, "{backend}");
-        let formulas = [
-            "10 EX-0001-001: EX-0001-001",
-            "14 EX-0001-001: (EX-0001-001 <-> (EX-0001-002 | EX-0001-003))",
-            "16 EX-0001-001: !EX-0001-003",
-            "41 EX-0001-004: (EX-0001-003 -> EX-0001-004)",
-        ];
-        assert_eq!(formula_lines(&report.formulas), formulas, "{backend}");
-        let conditions = ["41 EX-0001-004: EX-0001-003"];
-        assert_eq!(condition_lines(&report.formulas), conditions, "{backend}");
-    }
+    let report = partimento::check_default(&tree, &Options::default());
+    assert_eq!(lines(&report), without_solver(CONDITION.expected));
+    let atoms = [
+        held("EX-0001-001", "MUST"),
+        held("EX-0001-002", "SHOULD"),
+        held("EX-0001-003", "MAY"),
+        held("EX-0001-004", "SHOULD"),
+    ];
+    assert_eq!(report.formulas.atoms, atoms);
+    let formulas = [
+        "10 EX-0001-001: EX-0001-001",
+        "14 EX-0001-001: (EX-0001-001 <-> (EX-0001-002 | EX-0001-003))",
+        "16 EX-0001-001: !EX-0001-003",
+        "41 EX-0001-004: (EX-0001-003 -> EX-0001-004)",
+    ];
+    assert_eq!(formula_lines(&report.formulas), formulas);
+    let conditions = ["41 EX-0001-004: EX-0001-003"];
+    assert_eq!(condition_lines(&report.formulas), conditions);
 }
 
 #[test]
 fn a_conflicts_with_relation_states_the_negation_of_both() {
     let tree = rendered(&CONFLICT);
-    for (backend, check) in backends() {
-        let report = check(&tree, &Options::default());
-        assert_eq!(lines(&report), CONFLICT.expected, "{backend}");
-        let atoms = [
-            held("EX-0001-001", "MUST"),
-            held("EX-0001-002", "MUST"),
-            held("EX-0001-003", "SHOULD"),
-        ];
-        assert_eq!(report.formulas.atoms, atoms, "{backend}");
-        let formulas = [
-            "10 EX-0001-001: EX-0001-001",
-            "18 EX-0001-002: EX-0001-002",
-            "22 EX-0001-002: !(EX-0001-002 & EX-0001-001) (conflicts_with EX-0001-001)",
-            "27 EX-0001-003: EX-0001-003",
-        ];
-        assert_eq!(formula_lines(&report.formulas), formulas, "{backend}");
-        assert!(report.formulas.conditions.is_empty(), "{backend}");
-    }
+    let report = partimento::check_default(&tree, &Options::default());
+    assert_eq!(lines(&report), without_solver(CONFLICT.expected));
+    let atoms = [
+        held("EX-0001-001", "MUST"),
+        held("EX-0001-002", "MUST"),
+        held("EX-0001-003", "SHOULD"),
+    ];
+    assert_eq!(report.formulas.atoms, atoms);
+    let formulas = [
+        "10 EX-0001-001: EX-0001-001",
+        "18 EX-0001-002: EX-0001-002",
+        "22 EX-0001-002: !(EX-0001-002 & EX-0001-001) (conflicts_with EX-0001-001)",
+        "27 EX-0001-003: EX-0001-003",
+    ];
+    assert_eq!(formula_lines(&report.formulas), formulas);
+    assert!(report.formulas.conditions.is_empty());
 }
 
 #[test]
 fn a_logic_exactly_one_states_its_parts_in_order() {
     let tree = rendered(&EXACTLY_ONE);
-    for (backend, check) in backends() {
-        let report = check(&tree, &Options::default());
-        assert_eq!(lines(&report), EXACTLY_ONE.expected, "{backend}");
-        let atoms = [
-            held("EX-0001-001", "MUST"),
-            held("EX-0001-002", "SHOULD"),
-            held("EX-0001-003", "MAY"),
-            held("EX-0001-004", "SHOULD"),
-        ];
-        assert_eq!(report.formulas.atoms, atoms, "{backend}");
-        let formulas = [
-            "10 EX-0001-001: EX-0001-001",
-            "14 EX-0001-001: (EX-0001-001 <-> (EX-0001-002 | EX-0001-003 | EX-0001-004))",
-            "16 EX-0001-001: exactly_one(EX-0001-002, EX-0001-003, !EX-0001-004)",
-        ];
-        assert_eq!(formula_lines(&report.formulas), formulas, "{backend}");
-        assert!(report.formulas.conditions.is_empty(), "{backend}");
-    }
+    let report = partimento::check_default(&tree, &Options::default());
+    assert_eq!(lines(&report), without_solver(EXACTLY_ONE.expected));
+    let atoms = [
+        held("EX-0001-001", "MUST"),
+        held("EX-0001-002", "SHOULD"),
+        held("EX-0001-003", "MAY"),
+        held("EX-0001-004", "SHOULD"),
+    ];
+    assert_eq!(report.formulas.atoms, atoms);
+    let formulas = [
+        "10 EX-0001-001: EX-0001-001",
+        "14 EX-0001-001: (EX-0001-001 <-> (EX-0001-002 | EX-0001-003 | EX-0001-004))",
+        "16 EX-0001-001: exactly_one(EX-0001-002, EX-0001-003, !EX-0001-004)",
+    ];
+    assert_eq!(formula_lines(&report.formulas), formulas);
+    assert!(report.formulas.conditions.is_empty());
 }
 
 #[test]
 fn implies_and_refines_relations_state_an_implication() {
     let tree = rendered(&CYCLE);
-    for (backend, check) in backends() {
-        let report = check(&tree, &Options::default());
-        assert_eq!(lines(&report), CYCLE.expected, "{backend}");
-        let atoms = [held("EX-0001-001", "MUST"), held("EX-0001-002", "SHOULD")];
-        assert_eq!(report.formulas.atoms, atoms, "{backend}");
-        let formulas = [
-            "10 EX-0001-001: EX-0001-001",
-            "14 EX-0001-001: (EX-0001-001 -> EX-0001-002) (implies EX-0001-002)",
-            "19 EX-0001-002: EX-0001-002",
-            "23 EX-0001-002: (EX-0001-002 -> EX-0001-001) (refines EX-0001-001)",
-        ];
-        assert_eq!(formula_lines(&report.formulas), formulas, "{backend}");
-    }
+    let report = partimento::check_default(&tree, &Options::default());
+    assert_eq!(lines(&report), without_solver(CYCLE.expected));
+    let atoms = [held("EX-0001-001", "MUST"), held("EX-0001-002", "SHOULD")];
+    assert_eq!(report.formulas.atoms, atoms);
+    let formulas = [
+        "10 EX-0001-001: EX-0001-001",
+        "14 EX-0001-001: (EX-0001-001 -> EX-0001-002) (implies EX-0001-002)",
+        "19 EX-0001-002: EX-0001-002",
+        "23 EX-0001-002: (EX-0001-002 -> EX-0001-001) (refines EX-0001-001)",
+    ];
+    assert_eq!(formula_lines(&report.formulas), formulas);
 }
 
 #[test]
 fn a_tree_without_a_configuration_returns_an_empty_formula_set() {
-    for (backend, check) in backends() {
-        let report = check(&Tree::default(), &Options::default());
-        assert_eq!(report.formulas, FormulaSet::default(), "{backend}");
-    }
+    let report = partimento::check_default(&Tree::default(), &Options::default());
+    assert_eq!(report.formulas, FormulaSet::default());
 }
 
 #[cfg(feature = "cli")]
@@ -229,8 +196,7 @@ mod binary {
 
     use partimento::Tree;
 
-    use super::common::fails;
-    use super::{rendered, Fixture, CONDITION, CONFLICT, EXACTLY_ONE, RELATION};
+    use super::{rendered, without_solver, Fixture, CONDITION, CONFLICT, EXACTLY_ONE, RELATION};
 
     fn run(dir: &Path, args: &[&str]) -> Output {
         let program = env!("CARGO_BIN_EXE_partimento");
@@ -264,8 +230,9 @@ mod binary {
         write_tree(&dir.join("tree"), &rendered(fixture));
         let args = ["check", "--root", "tree", "--formulas", "formulas.json"];
         let output = run(&dir, &args);
-        assert_eq!(String::from_utf8_lossy(&output.stdout), fixture.expected);
-        let code = i32::from(fails(fixture));
+        let expected = without_solver(fixture.expected);
+        assert_eq!(String::from_utf8_lossy(&output.stdout), expected);
+        let code = i32::from(expected.lines().any(|line| line.starts_with("error")));
         assert_eq!(output.status.code(), Some(code));
         let file = dir.join("formulas.json");
         std::fs::read_to_string(file).expect("the command writes the formula set")

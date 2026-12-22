@@ -16,6 +16,7 @@
 //! [`crate::json`] writes the same JSON with a stack on the heap, for a host whose formulas nest
 //! deep.
 
+#[cfg(any(feature = "batsat", feature = "varisat"))]
 use std::collections::BTreeMap;
 use std::fmt;
 use std::mem;
@@ -23,6 +24,7 @@ use std::vec::Drain;
 
 use serde::Serialize;
 
+#[cfg(any(feature = "batsat", feature = "varisat"))]
 use crate::solver::{Answer, Backend, Lit};
 
 /// A formula over requirement identifiers.
@@ -729,6 +731,7 @@ pub struct FormulaSet {
 }
 
 /// A formula set's clauses in a backend, with a selector literal for each formula.
+#[cfg(any(feature = "batsat", feature = "varisat"))]
 pub struct Encoding<B> {
     backend: B,
     atoms: BTreeMap<String, Lit>,
@@ -736,6 +739,7 @@ pub struct Encoding<B> {
     truth: Option<Lit>,
 }
 
+#[cfg(any(feature = "batsat", feature = "varisat"))]
 impl<B: Backend> Encoding<B> {
     /// Adds the clauses of each formula of `set` to `backend`, each guarded by its selector.
     pub fn new(backend: B, set: &FormulaSet) -> Self {
@@ -922,11 +926,7 @@ impl<B: Backend> Encoding<B> {
 
 #[cfg(test)]
 mod tests {
-    use std::cell::Cell;
-    use std::rc::Rc;
-
-    use super::{parse, Encoding, Entry, Formula, FormulaSet, Origin};
-    use crate::solver::{Answer, Backend, Lit};
+    use super::{parse, Formula};
 
     fn a(name: &str) -> Formula {
         Formula::atom(name)
@@ -1083,6 +1083,15 @@ mod tests {
             assert_eq!(parse(&formula.to_string()).unwrap(), formula);
         }
     }
+}
+
+#[cfg(all(test, any(feature = "batsat", feature = "varisat")))]
+mod encoding_tests {
+    use std::cell::Cell;
+    use std::rc::Rc;
+
+    use super::{parse, Encoding, Entry, Formula, FormulaSet, Origin};
+    use crate::solver::{Answer, Backend, Lit};
 
     fn set(formulas: &[&str]) -> FormulaSet {
         FormulaSet {
@@ -1123,7 +1132,7 @@ mod tests {
             ("A | B", |x, y| x || y),
             ("A -> B", |x, y| !x || y),
             ("A <-> B", |x, y| x == y),
-            ("!(A & !B)", |x, y| !(x && !y)),
+            ("!(A & !B)", |x, y| !x || y),
             ("exactly_one(A, B)", |x, y| x != y),
             ("exactly_one(A)", |x, _| x),
             ("exactly_one(A, B, A)", |x, y| !x && y),
@@ -1195,7 +1204,7 @@ mod tests {
             nots += 1;
         }
         assert_eq!(nots, DEPTH);
-        assert_eq!(*inner, a("A"));
+        assert_eq!(*inner, Formula::atom("A"));
         assert_eq!(formula.to_string(), text);
         assert_eq!(formula.clone().to_string(), text);
         assert!(formula == parse(&text).unwrap());
@@ -1217,12 +1226,12 @@ mod tests {
         let mut ands = 0;
         while let Formula::And(parts) = inner {
             assert_eq!(parts.len(), 2);
-            assert_eq!(parts[0], a("A"));
+            assert_eq!(parts[0], Formula::atom("A"));
             inner = &parts[1];
             ands += 1;
         }
         assert_eq!(ands, DEPTH);
-        assert_eq!(*inner, a("A"));
+        assert_eq!(*inner, Formula::atom("A"));
         assert_eq!(formula.to_string(), text);
         assert_eq!(formula.clone().to_string(), text);
         assert!(formula == parse(&text).unwrap());
@@ -1235,7 +1244,7 @@ mod tests {
         assert!(sat(&mut encoding, &[("A", true)]));
         assert!(!sat(&mut encoding, &[("A", false)]));
         let bare = format!("{}A{}", "(".repeat(DEPTH), ")".repeat(DEPTH));
-        assert_eq!(parse(&bare).unwrap(), a("A"));
+        assert_eq!(parse(&bare).unwrap(), Formula::atom("A"));
         let unclosed = format!("{}A", "(".repeat(DEPTH));
         assert_eq!(parse(&unclosed).unwrap_err().offset, DEPTH + 1);
     }
@@ -1249,12 +1258,12 @@ mod tests {
         let mut ors = 0;
         while let Formula::Or(parts) = inner {
             assert_eq!(parts.len(), 2);
-            assert_eq!(parts[0], a("A"));
+            assert_eq!(parts[0], Formula::atom("A"));
             inner = &parts[1];
             ors += 1;
         }
         assert_eq!(ors, DEPTH);
-        assert_eq!(*inner, a("A"));
+        assert_eq!(*inner, Formula::atom("A"));
         let printed = format!("{}A{}", "(A | ".repeat(DEPTH), ")".repeat(DEPTH));
         assert_eq!(formula.to_string(), printed);
         assert_eq!(formula.clone().to_string(), printed);
@@ -1271,12 +1280,12 @@ mod tests {
         let mut inner = &formula;
         let mut implications = 0;
         while let Formula::Implies(left, right) = inner {
-            assert_eq!(**left, a("A"));
+            assert_eq!(**left, Formula::atom("A"));
             inner = right;
             implications += 1;
         }
         assert_eq!(implications, DEPTH);
-        assert_eq!(*inner, a("A").not());
+        assert_eq!(*inner, Formula::atom("A").not());
         let printed = format!("{}!A{}", "(A -> ".repeat(DEPTH), ")".repeat(DEPTH));
         assert_eq!(formula.to_string(), printed);
         assert_eq!(formula.clone().to_string(), printed);
@@ -1441,12 +1450,12 @@ mod tests {
         let mut calls = 0;
         while let Formula::ExactlyOne(parts) = inner {
             assert_eq!(parts.len(), 2);
-            assert_eq!(parts[0], a("B"));
+            assert_eq!(parts[0], Formula::atom("B"));
             inner = &parts[1];
             calls += 1;
         }
         assert_eq!(calls, DEPTH);
-        assert_eq!(*inner, a("A"));
+        assert_eq!(*inner, Formula::atom("A"));
         assert_eq!(formula.to_string(), text);
         assert_eq!(formula.clone().to_string(), text);
         let (mut encoding, clauses) = counted::<B>(&text);

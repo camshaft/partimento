@@ -17,9 +17,6 @@ use std::collections::BTreeMap;
 
 use partimento::{registry, ByteVec, Cache, Key, Options, Report, Tree};
 
-/// The backend the check through a cache checks with.
-type Backend = partimento::solver::DefaultBackend;
-
 /// One file of the fixture, by its path in the fixture's tree and its text.
 macro_rules! embed {
     ($path:literal) => {
@@ -347,7 +344,7 @@ fn a_defined_by_of_the_section_file_of_either_kind_table_of_one_name_isnt_report
 fn a_check_through_a_cache_reads_the_kind_tables_from_the_cached_load() {
     let (tree, options) = (with_file(REGISTRY, MISSING), Options::default());
     let cache = Memory::default();
-    let check = || partimento::check_cached::<Backend, _>(&tree, &options, &cache);
+    let check = || partimento::check_default_cached(&tree, &options, &cache);
     let first = check();
     assert_eq!(cache.returned.get(), 0);
     let second = check();

@@ -1,13 +1,14 @@
 //! The `partimento` command: reads specification trees from disk and runs the library on them.
 //!
 //! `partimento check [--root <dir>] [--format text|json] [--final] [--cache <dir>]
-//! [--formulas <file>]` prints each finding and exits with 0 where no finding fails the check, 1
+//! [--formulas <file>] [--solve]` prints each finding and exits with 0 where no finding fails the check, 1
 //! where one does, and 2 where the arguments are wrong or a file can't be read or written. With
 //! `--cache`, it keeps what the check builds from each section file in `<dir>`, a file for each
 //! key, and reads it back in later checks. With `--formulas`, it writes the formula set that
-//! checks 1 and 2 read to `<file>` as JSON before it prints the findings: each atom, with its
+//! external tools can verify to `<file>` as JSON before it prints the findings: each atom, with its
 //! RFC, its section file, its level and its polarity, and each formula and condition, with the
-//! requirement, the file and the line it comes from.
+//! requirement, the file and the line it comes from. `--solve` opts into deprecated SAT
+//! checks and requires a build with a solver feature.
 //!
 //! `partimento requirements [--root <dir>] [--path-prefix <repo-relative-dir>]` prints the
 //! requirements artifact as JSON without reading or writing any generated files. A format-rule
@@ -44,7 +45,7 @@ use partimento::{
 
 const USAGE: &str = concat!(
     "usage: partimento check [--root <dir>] [--format text|json] [--final] [--cache <dir>]\n",
-    "                        [--formulas <file>]\n",
+    "                        [--formulas <file>] [--solve]\n",
     "       partimento render [--root <dir>] [--format text|json]\n",
     "       partimento requirements [--root <dir>] [--path-prefix <repo-relative-dir>]\n",
     "       partimento diff <base> <head> [--format text|json]",
@@ -59,7 +60,13 @@ enum Format {
 enum Command {
     /// `check`, of the tree at a root, with the directory of its cache where `--cache` names one
     /// and the file of its formula set where `--formulas` names one.
-    Check(PathBuf, Options, Option<PathBuf>, Option<PathBuf>),
+    Check {
+        root: PathBuf,
+        options: Options,
+        cache: Option<PathBuf>,
+        formulas: Option<PathBuf>,
+        solve: bool,
+    },
     /// `render`, of the tree at a root.
     Render(PathBuf),
     /// `requirements`, from the source tree at a root, with an optional path prefix.
@@ -94,8 +101,14 @@ fn main() -> ExitCode {
 /// Runs the command and prints its output; the exit code, or why a file can't be read.
 fn run(args: &Args) -> Result<ExitCode, String> {
     let (output, failed) = match &args.command {
-        Command::Check(root, options, cache, formulas) => {
-            let report = check(&read_tree(root)?, options, cache.as_deref())?;
+        Command::Check {
+            root,
+            options,
+            cache,
+            formulas,
+            solve,
+        } => {
+            let report = check(&read_tree(root)?, options, cache.as_deref(), *solve)?;
             if let Some(file) = formulas {
                 let json = formulas_json(&report.formulas);
                 fs::write(file, json).map_err(|error| io_error(file, &error))?;
@@ -145,6 +158,7 @@ fn parse_check(mut args: impl Iterator<Item = String>) -> Result<Args, String> {
     let mut options = Options::default();
     let mut cache = None;
     let mut formulas = None;
+    let mut solve = false;
     while let Some(arg) = args.next() {
         match arg.as_str() {
             "--root" => {
@@ -153,6 +167,12 @@ fn parse_check(mut args: impl Iterator<Item = String>) -> Result<Args, String> {
             }
             "--format" => format = parse_format(args.next())?,
             "--final" => options.final_pass = true,
+            "--solve" => {
+                if !cfg!(any(feature = "batsat", feature = "varisat")) {
+                    return Err("--solve is deprecated and needs a build with `batsat` or `varisat`; use external proofs instead".into());
+                }
+                solve = true;
+            }
             "--cache" => {
                 let dir = args.next().ok_or("--cache needs a directory")?;
                 cache = Some(PathBuf::from(dir));
@@ -166,7 +186,13 @@ fn parse_check(mut args: impl Iterator<Item = String>) -> Result<Args, String> {
             _ => return Err(format!("`{arg}` isn't an argument of `check`")),
         }
     }
-    let command = Command::Check(root, options, cache, formulas);
+    let command = Command::Check {
+        root,
+        options,
+        cache,
+        formulas,
+        solve,
+    };
     Ok(Args { command, format })
 }
 
@@ -304,19 +330,38 @@ fn remove_empty(root: &Path, path: &str, paths: &config::Paths) -> Result<(), St
     Ok(())
 }
 
-/// The backend `check_default` checks with, which a check with a cache checks with too.
-type Backend = partimento::solver::DefaultBackend;
+/// Checks the tree, keeping artifacts in `cache` where it names a directory.
+fn check(
+    tree: &Tree,
+    options: &Options,
+    cache: Option<&Path>,
+    solve: bool,
+) -> Result<Report, String> {
+    match cache {
+        None => Ok(check_with_cache(tree, options, &partimento::NoCache, solve)),
+        Some(dir) => Ok(check_with_cache(
+            tree,
+            options,
+            &DiskCache::open(dir)?,
+            solve,
+        )),
+    }
+}
 
-/// Checks the tree, and keeps the artifacts the check builds in `cache` where it names a
-/// directory.
-fn check(tree: &Tree, options: &Options, cache: Option<&Path>) -> Result<Report, String> {
-    let Some(dir) = cache else {
-        return Ok(partimento::check_default(tree, options));
-    };
-    let cache = DiskCache::open(dir)?;
-    Ok(partimento::check_cached::<Backend, _>(
-        tree, options, &cache,
-    ))
+fn check_with_cache<C: Cache>(tree: &Tree, options: &Options, cache: &C, solve: bool) -> Report {
+    if solve {
+        #[cfg(any(feature = "batsat", feature = "varisat"))]
+        {
+            eprintln!("partimento: warning: --solve is deprecated; verify requirements in external proofs");
+            #[allow(deprecated)]
+            return partimento::check_cached::<partimento::solver::DefaultBackend, _>(
+                tree, options, cache,
+            );
+        }
+        #[cfg(not(any(feature = "batsat", feature = "varisat")))]
+        unreachable!("argument parsing rejects --solve without a backend");
+    }
+    partimento::check_default_cached(tree, options, cache)
 }
 
 /// A cache on disk: a directory that holds each artifact in a file named by its key in hex.

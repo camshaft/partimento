@@ -24,7 +24,9 @@ use std::sync::OnceLock;
 
 use toml::Value;
 
+#[cfg(any(feature = "batsat", feature = "varisat"))]
 use crate::checks::Consistency;
+#[cfg(any(feature = "batsat", feature = "varisat"))]
 use crate::logic::{Formula, FormulaSet};
 use crate::model::{load_section, Block, Field, Located, Section, Source};
 use crate::render::{Generated, Paths, Section as Rendered};
@@ -62,11 +64,13 @@ const SECTION: &[u8] = b"partimento section load";
 const DIGEST: usize = 32;
 
 /// The first part of the key of checks 1 and 2's result for a formula set.
+#[cfg(any(feature = "batsat", feature = "varisat"))]
 const CONSISTENCY: &[u8] = b"partimento consistency";
 
 /// The version of the encoding of checks 1 and 2's result and of the formulas its key holds,
 /// which the key holds too. A change to that encoding, or to what `checks::consistency` returns,
 /// makes another `BUILD` and so another key, and leaves this version as it is.
+#[cfg(any(feature = "batsat", feature = "varisat"))]
 const CONSISTENCY_ENCODING: u32 = 1;
 
 /// The first part of the key of the files a section generates.
@@ -218,6 +222,7 @@ pub(crate) fn decode_section(bytes: &ByteVec) -> Option<(Vec<Finding>, Option<Se
 /// holds the backend, since a conflict's minimal subset starts from the backend's core, so another
 /// backend can find another subset. It leaves out where each formula and condition comes from,
 /// which doesn't change the result.
+#[cfg(any(feature = "batsat", feature = "varisat"))]
 pub(crate) fn consistency_key(backend: &str, set: &FormulaSet) -> Key {
     consistency_key_of(
         VERSION,
@@ -228,6 +233,7 @@ pub(crate) fn consistency_key(backend: &str, set: &FormulaSet) -> Key {
     )
 }
 
+#[cfg(any(feature = "batsat", feature = "varisat"))]
 fn consistency_key_of(
     version: &str,
     build: &str,
@@ -249,6 +255,7 @@ fn consistency_key_of(
 
 /// The formulas of `set`, each in the prefix encoding that `Writer::formula` writes, and the
 /// atoms of its conditions, each list after its count.
+#[cfg(any(feature = "batsat", feature = "varisat"))]
 fn formulas(set: &FormulaSet) -> Vec<u8> {
     let mut writer = Writer::default();
     writer.count(set.formulas.len());
@@ -265,6 +272,7 @@ fn formulas(set: &FormulaSet) -> Vec<u8> {
 /// The encoding of checks 1 and 2's result for a formula set: whether it found a conflict, the
 /// indexes of the conflict's formulas where it did, and the indexes of the conditions that can't
 /// hold.
+#[cfg(any(feature = "batsat", feature = "varisat"))]
 pub(crate) fn encode_consistency(found: &Consistency) -> ByteVec {
     let mut writer = Writer::default();
     writer.boolean(found.conflict.is_some());
@@ -275,6 +283,7 @@ pub(crate) fn encode_consistency(found: &Consistency) -> ByteVec {
     ByteVec::from(seal(writer.bytes))
 }
 
+#[cfg(any(feature = "batsat", feature = "varisat"))]
 fn write_indexes(writer: &mut Writer, indexes: &[usize]) {
     writer.count(indexes.len());
     for &index in indexes {
@@ -286,6 +295,7 @@ fn write_indexes(writer: &mut Writer, indexes: &[usize]) {
 /// whose digest holds, each list of indexes rises, each conflict index is below the count of the
 /// set's formulas, each condition index is below the count of its conditions, and a result with a
 /// conflict has no condition that can't hold.
+#[cfg(any(feature = "batsat", feature = "varisat"))]
 pub(crate) fn decode_consistency(bytes: &ByteVec, set: &FormulaSet) -> Option<Consistency> {
     let bytes = bytes.copy_to_bytes();
     let body = unseal(&bytes)?;
@@ -305,6 +315,7 @@ pub(crate) fn decode_consistency(bytes: &ByteVec, set: &FormulaSet) -> Option<Co
 }
 
 /// Whether each of `indexes` is above the one before it and below `count`.
+#[cfg(any(feature = "batsat", feature = "varisat"))]
 fn rise_within(indexes: &[usize], count: usize) -> bool {
     let rising = indexes.windows(2).all(|pair| pair[0] < pair[1]);
     rising && indexes.iter().all(|&index| index < count)
@@ -451,6 +462,7 @@ impl Writer {
     /// of parts of a conjunction, a disjunction or an `exactly_one`, then its parts. The walk
     /// keeps the nodes left to write in a list, so a deeply nested formula doesn't grow the
     /// thread's stack.
+    #[cfg(any(feature = "batsat", feature = "varisat"))]
     fn formula(&mut self, formula: &Formula) {
         let mut pending = vec![formula];
         while let Some(formula) = pending.pop() {
@@ -780,6 +792,7 @@ mod tests {
     use std::collections::BTreeSet;
 
     use super::*;
+    #[cfg(any(feature = "batsat", feature = "varisat"))]
     use crate::logic::{parse, Condition, Entry, Origin};
     use crate::render::{generate, Requirement};
 
@@ -1106,6 +1119,7 @@ table = { key = "value", nested = { list = [] } }
     }
 
     /// A formula set of the formulas `texts` and of a condition for each of `atoms`.
+    #[cfg(any(feature = "batsat", feature = "varisat"))]
     fn formula_set(texts: &[&str], atoms: &[&str]) -> FormulaSet {
         let origin = |line: u32| Origin {
             requirement: "EX-0001-001".to_owned(),
@@ -1134,6 +1148,7 @@ table = { key = "value", nested = { list = [] } }
         }
     }
 
+    #[cfg(any(feature = "batsat", feature = "varisat"))]
     #[test]
     fn a_formula_encodes_its_shape() {
         fn atom(name: &str) -> Formula {
@@ -1161,6 +1176,7 @@ table = { key = "value", nested = { list = [] } }
         assert_eq!(encodings.len(), shapes.len());
     }
 
+    #[cfg(any(feature = "batsat", feature = "varisat"))]
     #[test]
     fn each_input_of_a_consistency_key_changes_it() {
         let set = formula_set(&["a -> b", "!(a & c)"], &["a"]);
@@ -1205,6 +1221,7 @@ table = { key = "value", nested = { list = [] } }
         assert_eq!(consistency_key(name, &moved), key);
     }
 
+    #[cfg(any(feature = "batsat", feature = "varisat"))]
     #[test]
     fn a_consistency_result_decodes_where_its_indexes_rise_and_fit() {
         let set = formula_set(&["a", "b", "c", "d"], &["a", "b", "c"]);

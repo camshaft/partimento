@@ -1,7 +1,6 @@
 //! A check with a cache returns the report of a check without one, before and after a change to
-//! one section file, and reads from the cache each section file that didn't change, the result of
-//! checks 1 and 2 where the formulas didn't change, a conflict among them too, and the generated
-//! files of each section that didn't change.
+//! one section file, and reuses unchanged parsed sections and generated files. The optional
+//! legacy solver also caches its diagnostics.
 //!
 //! The fixture's files are embedded at compile time, so the library's tests read no file and run
 //! on wasm32 too.
@@ -9,10 +8,12 @@
 use std::cell::{Cell, RefCell};
 use std::collections::BTreeMap;
 
+#[cfg(any(feature = "batsat", feature = "varisat"))]
 use partimento::solver::{Answer, Backend as Solver, Lit};
 use partimento::{ByteVec, Cache, Finding, Key, NoCache, Options, Report, Tree};
 
 /// The backend each check of these tests checks with.
+#[cfg(any(feature = "batsat", feature = "varisat"))]
 type Backend = partimento::solver::DefaultBackend;
 
 /// One file of a fixture, by its path in the tree and its text: of fixture 02-duplicate-identifier
@@ -43,6 +44,7 @@ const FILES: &[(&str, &str)] = &[
 const FAREWELL: &str = "rfcs/0001-greetings/02-farewell.toml";
 
 /// The files of fixture 06-minimal-conflict, whose formulas contradict each other.
+#[cfg(any(feature = "batsat", feature = "varisat"))]
 const CONFLICTING: &[(&str, &str)] = &[
     fixture_file!("06-minimal-conflict", "spec.toml"),
     fixture_file!("06-minimal-conflict", "rfcs/index.toml"),
@@ -148,21 +150,24 @@ fn text(path: &str) -> &'static str {
 }
 
 fn uncached(tree: &Tree) -> Report {
-    partimento::check::<Backend>(tree, &Options::default())
+    partimento::check_default(tree, &Options::default())
 }
 
 fn cached(tree: &Tree, cache: &impl Cache) -> Report {
-    partimento::check_cached::<Backend, _>(tree, &Options::default(), cache)
+    partimento::check_default_cached(tree, &Options::default(), cache)
 }
 
+#[cfg(any(feature = "batsat", feature = "varisat"))]
 thread_local! {
     static SOLVES: Cell<usize> = const { Cell::new(0) };
 }
 
 /// The backend of a check that counts its solves on the thread that runs it.
+#[cfg(any(feature = "batsat", feature = "varisat"))]
 #[derive(Default)]
 struct Counted(Backend);
 
+#[cfg(any(feature = "batsat", feature = "varisat"))]
 impl Solver for Counted {
     fn new_var(&mut self) -> Lit {
         self.0.new_var()
@@ -178,7 +183,9 @@ impl Solver for Counted {
     }
 }
 
+#[cfg(any(feature = "batsat", feature = "varisat"))]
 #[test]
+#[allow(deprecated)]
 fn a_second_check_of_a_conflicting_set_reads_its_result_from_the_cache() {
     let mut tree = Tree::default();
     for (path, text) in CONFLICTING {
@@ -205,12 +212,11 @@ fn a_second_check_reads_each_section_from_the_cache() {
     let expected = uncached(&tree);
     assert!(expected.failed());
     assert_eq!(cached(&tree, &cache), expected);
-    // The two section files' loads and the result of checks 1 and 2: the fixture breaks a format
-    // rule, so it doesn't render.
-    assert_eq!(cache.kept.borrow().len(), 3);
+    // Only the two section files' loads: the fixture breaks a format rule, so it doesn't render.
+    assert_eq!(cache.kept.borrow().len(), 2);
     assert_eq!(cache.returned.get(), 0);
     assert_eq!(cached(&tree, &cache), expected);
-    assert_eq!(cache.returned.get(), 3);
+    assert_eq!(cache.returned.get(), 2);
 }
 
 #[test]
@@ -223,10 +229,9 @@ fn a_check_after_a_change_to_one_section_returns_the_report_without_the_cache() 
     assert_eq!(after, uncached(&changed));
     assert_ne!(after, before);
     // The check read 01-greeting.toml from the cache, and 02-farewell.toml from the tree. The
-    // changed identifier changes the formulas, so checks 1 and 2 ran again, and the changed set
-    // passes the format rules, so each of its two sections rendered.
+    // changed set passes the format rules, so each of its two sections rendered.
     assert_eq!(cache.returned.get(), 1);
-    assert_eq!(cache.kept.borrow().len(), 7);
+    assert_eq!(cache.kept.borrow().len(), 5);
 }
 
 /// The fixture with its second section's identifier changed, so that the set passes the format
@@ -246,8 +251,8 @@ fn a_check_after_a_change_to_one_section_reads_the_other_artifacts_from_the_cach
     let before = cached(&tree, &cache);
     assert_eq!(before, uncached(&tree));
     assert!(!before.findings.iter().any(drift));
-    // The two section files' loads, the result of checks 1 and 2, and each section's files.
-    assert_eq!(cache.kept.borrow().len(), 5);
+    // The two section files' loads and each section's files.
+    assert_eq!(cache.kept.borrow().len(), 4);
     let farewell = text(FAREWELL)
         .replace("EX-0001-001", "EX-0001-002")
         .replace("title = \"Farewell\"", "title = \"Goodbye\"");
@@ -262,11 +267,10 @@ fn a_check_after_a_change_to_one_section_reads_the_other_artifacts_from_the_cach
         .findings
         .iter()
         .any(|finding| drift(finding) && changed_text(finding)));
-    // The check read 01-greeting.toml's load and files, and the result of checks 1 and 2, whose
-    // formulas a title doesn't change, from the cache, and built 02-farewell.toml's load and
-    // files again.
-    assert_eq!(cache.returned.get(), 3);
-    assert_eq!(cache.kept.borrow().len(), 7);
+    // The check read 01-greeting.toml's load and files from the cache, and built
+    // 02-farewell.toml's load and files again.
+    assert_eq!(cache.returned.get(), 2);
+    assert_eq!(cache.kept.borrow().len(), 6);
 }
 
 #[test]
@@ -279,16 +283,15 @@ fn a_file_that_doesnt_parse_reports_the_same_findings_from_the_cache() {
     assert!(expected.findings.iter().any(in_broken));
     assert_eq!(cached(&tree, &cache), expected);
     assert_eq!(cached(&tree, &cache), expected);
-    // The three section files' loads and the result of checks 1 and 2.
-    assert_eq!(cache.returned.get(), 4);
+    // The three section files' loads.
+    assert_eq!(cache.returned.get(), 3);
 }
 
 #[test]
 fn a_damaged_artifact_is_read_from_the_file_again() {
-    // The fixture breaks a format rule, so its check keeps the two section files' loads and the
-    // result of checks 1 and 2. The rendered tree renders, so its check keeps each section's
-    // files too, and a damaged one is rendered again.
-    for (tree, artifacts) in [(fixture(), 3), (rendered(), 5)] {
+    // The fixture breaks a format rule, so its check keeps the two section files' loads.
+    // The rendered tree keeps each section's generated files too.
+    for (tree, artifacts) in [(fixture(), 2), (rendered(), 4)] {
         let expected = uncached(&tree);
         for damage in [emptied, cut_short, lengthened] {
             let cache = Damaged {
@@ -368,7 +371,7 @@ mod binary {
         let expected = include_str!("fixtures/02-duplicate-identifier/expected.txt");
         assert_eq!(String::from_utf8_lossy(&first.stdout), expected);
         assert_eq!(first.status.code(), Some(1));
-        assert_eq!(kept(&cache).len(), 3);
+        assert_eq!(kept(&cache).len(), 2);
         let second = check(&cache);
         assert_eq!(second.stdout, first.stdout);
         assert_eq!(second.status.code(), Some(1));

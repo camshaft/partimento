@@ -1,5 +1,4 @@
-//! The time a check of a generated set of 2,500 requirements takes under each enabled solver
-//! backend, printed in each CI run's log. The test asserts that the check passes and that its
+//! The time a check of a generated set of 2,500 requirements takes, printed in each CI run's log. The test asserts that the check passes and that its
 //! formula set holds each requirement as an atom; it doesn't bound the time.
 //!
 //! The test runs without the test harness, so its output shows in the log as it is printed.
@@ -39,9 +38,10 @@ last = 199
 /// A check of a tree under one backend.
 type Check = fn(&Tree, &Options) -> Report;
 
-/// Each enabled backend by its name.
-fn backends() -> Vec<(&'static str, Check)> {
-    let mut backends: Vec<(&'static str, Check)> = Vec::new();
+/// The ordinary check and each enabled legacy backend.
+#[allow(unused_mut, deprecated)]
+fn checks() -> Vec<(&'static str, Check)> {
+    let mut backends: Vec<(&'static str, Check)> = vec![("no solver", partimento::check_default)];
     #[cfg(feature = "batsat")]
     {
         use partimento::solver::Batsat;
@@ -159,7 +159,7 @@ fn generated() -> Tree {
 fn main() {
     let tree = generated();
     let count = RFCS * PARTS * REQUIREMENTS;
-    for (backend, check) in backends() {
+    for (backend, check) in checks() {
         let start = Instant::now();
         let report = check(&tree, &Options::default());
         let millis = start.elapsed().as_secs_f64() * 1000.0;

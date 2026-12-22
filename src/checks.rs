@@ -1,9 +1,8 @@
 //! Checks 1 to 5 of a specification's requirements.
 //!
 //! Check 1, that the formulas of the set hold together, and check 2, that each condition of a
-//! requirement can hold while they do, read the formula set through [`Encoding`] and a
-//! [`Backend`] alone, so they run the same under each backend. The other checks read the
-//! requirements alone: each relation's target, the boundary between systems, cycles of
+//! requirement can hold while they do, are legacy opt-in SAT checks. Ordinary checks validate
+//! the requirements without solving them: each relation's target, the boundary between systems, cycles of
 //! `implies` and `refines`, cycles of `supersedes`, a required requirement whose relations lead
 //! to a forbidden one, and the bounds of each parameter. The composition, `logic` and `params`
 //! fields are checked as the formula set is built.
@@ -13,13 +12,16 @@ use std::collections::{BTreeMap, BTreeSet};
 use toml::Value;
 
 use crate::config::Config;
-use crate::logic::{
-    parse, Atom, Condition, Encoding, Entry, Formula, FormulaSet, Origin, Relation,
-};
+#[cfg(any(feature = "batsat", feature = "varisat"))]
+use crate::logic::Encoding;
+use crate::logic::{parse, Atom, Condition, Entry, Formula, FormulaSet, Origin, Relation};
 use crate::model::{Block, Field, Set};
 use crate::rules::{parse_identifier, RELATION_UNRESOLVED};
+#[cfg(any(feature = "batsat", feature = "varisat"))]
 use crate::solver::{Answer, Backend, Lit};
-use crate::{artifact, Cache, Finding, NoCache};
+use crate::Finding;
+#[cfg(any(feature = "batsat", feature = "varisat"))]
+use crate::{artifact, Cache, NoCache};
 
 /// A minimal set of formulas that can't hold together (check 1).
 pub const UNSATISFIABLE: &str = "unsatisfiable";
@@ -62,6 +64,8 @@ const TYPE_MESSAGE: &str =
 
 /// Adds a finding for each of checks 1 to 5 that the set breaks, solving with a backend of type
 /// `B`, and returns the formula set checks 1 and 2 read, with each of its atoms.
+#[cfg(any(feature = "batsat", feature = "varisat"))]
+#[deprecated(note = "use solver-free checks and verify requirements in external proofs")]
 pub fn check<B: Backend + Default>(
     config: &Config,
     set: &Set,
@@ -70,14 +74,29 @@ pub fn check<B: Backend + Default>(
     check_cached::<B, _>(config, set, &NoCache, findings)
 }
 
-/// Adds a finding for each of checks 1 to 5 that the set breaks, as [`check`] does, reading the
+/// Adds a finding for each of checks 1 to 5 that the set breaks, as the legacy check does, reading the
 /// result of checks 1 and 2 from `cache` where it keeps one for the set's formulas, and returns
 /// the formula set checks 1 and 2 read, with each of its atoms.
+#[cfg(any(feature = "batsat", feature = "varisat"))]
 pub(crate) fn check_cached<B: Backend + Default, C: Cache>(
     config: &Config,
     set: &Set,
     cache: &C,
     findings: &mut Vec<Finding>,
+) -> FormulaSet {
+    build_with(config, set, findings, |cx| cx.solve::<B, _>(cache))
+}
+
+/// Validates the set and builds its formulas without solving them.
+pub(crate) fn build(config: &Config, set: &Set, findings: &mut Vec<Finding>) -> FormulaSet {
+    build_with(config, set, findings, |_| {})
+}
+
+fn build_with(
+    config: &Config,
+    set: &Set,
+    findings: &mut Vec<Finding>,
+    check: impl FnOnce(&mut Context<'_>),
 ) -> FormulaSet {
     let mut cx = Context::new(config, set);
     cx.supersede();
@@ -93,7 +112,7 @@ pub(crate) fn check_cached<B: Backend + Default, C: Cache>(
     }
     cx.cycles();
     cx.polarity();
-    cx.solve::<B, _>(cache);
+    check(&mut cx);
     findings.append(&mut cx.found);
     cx.atoms();
     cx.set
@@ -161,6 +180,7 @@ struct Context<'a> {
     permissive: bool,
     /// The index in `set` of each composed `exactly_one`'s exclusion, with the index of the same
     /// composition's `R <-> (P1 | ... | Pn)`.
+    #[cfg(any(feature = "batsat", feature = "varisat"))]
     exclusions: BTreeMap<usize, usize>,
     set: FormulaSet,
     found: Vec<Finding>,
@@ -182,6 +202,7 @@ impl<'a> Context<'a> {
             kinds: BTreeMap::new(),
             contract_params: BTreeSet::new(),
             permissive: false,
+            #[cfg(any(feature = "batsat", feature = "varisat"))]
             exclusions: BTreeMap::new(),
             set: FormulaSet::default(),
             found: Vec::new(),
@@ -278,6 +299,7 @@ impl<'a> Context<'a> {
                         "all_of" => all(atoms_of(&parts)),
                         _ => any(atoms_of(&parts)),
                     };
+                    #[cfg(any(feature = "batsat", feature = "varisat"))]
                     let iff = self.set.formulas.len();
                     self.push(Formula::atom(r.id).iff(body), r, compose_line);
                     if kind == "exactly_one" {
@@ -285,6 +307,7 @@ impl<'a> Context<'a> {
                         // linearly in their count, with no bound on it.
                         let exclusion = Formula::exactly_one(atoms_of(&parts));
                         self.push(Formula::atom(r.id).implies(exclusion), r, compose_line);
+                        #[cfg(any(feature = "batsat", feature = "varisat"))]
                         if !self.permissive {
                             self.exclusions.insert(iff + 1, iff);
                         }
@@ -681,6 +704,7 @@ impl<'a> Context<'a> {
     }
 
     /// Runs checks 1 and 2 over the formula set, or reads their result from `cache`.
+    #[cfg(any(feature = "batsat", feature = "varisat"))]
     fn solve<B: Backend + Default, C: Cache>(&mut self, cache: &C) {
         let found = cached_consistency::<B, _>(&self.set, cache);
         let conflict = found.conflict.unwrap_or_default();
@@ -727,6 +751,7 @@ impl<'a> Context<'a> {
     /// formulas names, and `...` in place of the others: a part that none of them names can be
     /// false without making the conflict's formulas hold together, so it isn't part of the
     /// conflict.
+    #[cfg(any(feature = "batsat", feature = "varisat"))]
     fn shown(&self, index: usize, conflict: &[usize]) -> String {
         let formula = &self.set.formulas[index].formula;
         let whole = || format!("`{formula}`");
@@ -872,6 +897,7 @@ impl<'a> Context<'a> {
 }
 
 /// A finding that fails the check, at the place a formula or a condition comes from.
+#[cfg(any(feature = "batsat", feature = "varisat"))]
 fn at_origin(rule: &str, origin: &Origin, message: String) -> Finding {
     let requirement = Some(origin.requirement.as_str());
     Finding::error(rule, &origin.file, origin.line, requirement, message)
@@ -1109,6 +1135,7 @@ fn names_of(formula: &Formula, names: &mut BTreeSet<String>) {
 }
 
 /// What checks 1 and 2 found in a formula set.
+#[cfg(any(feature = "batsat", feature = "varisat"))]
 #[derive(Clone, Debug, Default, PartialEq, Eq)]
 pub struct Consistency {
     /// Check 1: where the formulas contradict each other, the indexes of a minimal subset of
@@ -1122,7 +1149,14 @@ pub struct Consistency {
 }
 
 /// Runs checks 1 and 2 over `set` in a new backend of type `B`.
+#[cfg(any(feature = "batsat", feature = "varisat"))]
+#[deprecated(note = "use solver-free checks and verify requirements in external proofs")]
 pub fn consistency<B: Backend + Default>(set: &FormulaSet) -> Consistency {
+    solve::<B>(set)
+}
+
+#[cfg(any(feature = "batsat", feature = "varisat"))]
+fn solve<B: Backend + Default>(set: &FormulaSet) -> Consistency {
     let mut encoding = Encoding::new(B::default(), set);
     let selectors = encoding.selectors().to_vec();
     let conflict = match encoding.solve(&selectors) {
@@ -1152,17 +1186,18 @@ pub fn consistency<B: Backend + Default>(set: &FormulaSet) -> Consistency {
     Consistency { conflict, vacuous }
 }
 
-/// The result of checks 1 and 2 over `set`, as [`consistency`] returns it under the backend `B`,
+/// The result of checks 1 and 2 over `set`, as [`solve`] returns it under the backend `B`,
 /// read from `cache` where it keeps one for `B`'s type name and the set's formulas and conditions.
 /// Every result is kept, a conflict too: its key holds `B`'s type name, since a conflict's minimal
 /// subset starts from the backend's core, so a check with a cache returns what a check with
 /// [`NoCache`] returns under the same backend.
+#[cfg(any(feature = "batsat", feature = "varisat"))]
 pub(crate) fn cached_consistency<B: Backend + Default, C: Cache>(
     set: &FormulaSet,
     cache: &C,
 ) -> Consistency {
     if !cache.keeps() {
-        return consistency::<B>(set);
+        return solve::<B>(set);
     }
     let key = artifact::consistency_key(std::any::type_name::<B>(), set);
     let kept = cache.get(&key);
@@ -1170,7 +1205,7 @@ pub(crate) fn cached_consistency<B: Backend + Default, C: Cache>(
     if let Some(read) = read {
         return read;
     }
-    let found = consistency::<B>(set);
+    let found = solve::<B>(set);
     cache.put(key, artifact::encode_consistency(&found));
     found
 }
@@ -1178,6 +1213,7 @@ pub(crate) fn cached_consistency<B: Backend + Default, C: Cache>(
 /// A minimal subset of the formulas that contradict each other, by their indexes. It starts
 /// from the formulas of the backend's core, and leaves out one formula at a time, keeping each
 /// removal that leaves the rest contradictory. Each later core narrows the candidates again.
+#[cfg(any(feature = "batsat", feature = "varisat"))]
 fn minimal_conflict<B: Backend>(
     encoding: &mut Encoding<B>,
     selectors: &[Lit],
@@ -1198,6 +1234,7 @@ fn minimal_conflict<B: Backend>(
 }
 
 /// The indexes of `candidates` whose selector `core` holds, in their order.
+#[cfg(any(feature = "batsat", feature = "varisat"))]
 fn narrow(
     selectors: &[Lit],
     candidates: impl IntoIterator<Item = usize>,
@@ -1210,8 +1247,9 @@ fn narrow(
         .collect()
 }
 
-#[cfg(test)]
+#[cfg(all(test, any(feature = "batsat", feature = "varisat")))]
 mod tests {
+    #![allow(deprecated)]
     use std::cell::RefCell;
     use std::collections::{BTreeMap, BTreeSet};
 

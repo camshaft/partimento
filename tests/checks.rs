@@ -9,9 +9,12 @@
 #[macro_use]
 mod common;
 
-use common::{fails, lines, tree, Fixture};
+use common::{lines, tree, without_solver, Fixture};
+#[cfg(any(feature = "batsat", feature = "varisat"))]
 use partimento::solver::{Answer, Backend, Lit};
-use partimento::{ByteVec, Options, Report, Tree};
+#[cfg(any(feature = "batsat", feature = "varisat"))]
+use partimento::Report;
+use partimento::{ByteVec, Options, Tree};
 
 const FIXTURES: &[Fixture] = &[
     fixture!("03-unresolved-relation"),
@@ -112,6 +115,7 @@ fn rendered(fixture: &Fixture) -> Tree {
 }
 
 /// Each finding's rule, file and line.
+#[cfg(any(feature = "batsat", feature = "varisat"))]
 fn places(report: &Report) -> Vec<(&str, &str, u32)> {
     let mut places = Vec::new();
     for finding in &report.findings {
@@ -123,9 +127,11 @@ fn places(report: &Report) -> Vec<(&str, &str, u32)> {
 
 /// A backend that answers each `Unsat` with every assumption as its core, the widest core a
 /// backend may answer, so that the checks narrow it to a minimal one themselves.
+#[cfg(any(feature = "batsat", feature = "varisat"))]
 #[derive(Default)]
 struct Wide<B>(B);
 
+#[cfg(any(feature = "batsat", feature = "varisat"))]
 impl<B: Backend> Backend for Wide<B> {
     fn new_var(&mut self) -> Lit {
         self.0.new_var()
@@ -146,9 +152,12 @@ impl<B: Backend> Backend for Wide<B> {
 }
 
 /// A check of a tree under one backend.
+#[cfg(any(feature = "batsat", feature = "varisat"))]
 type Check = fn(&Tree, &Options) -> Report;
 
-/// Each enabled backend by its name, and each again behind [`Wide`].
+/// The legacy checks, each backend also tested behind `Wide`.
+#[cfg(any(feature = "batsat", feature = "varisat"))]
+#[allow(deprecated)]
 fn backends() -> Vec<(&'static str, Check)> {
     let mut backends: Vec<(&'static str, Check)> = Vec::new();
     #[cfg(feature = "batsat")]
@@ -166,8 +175,9 @@ fn backends() -> Vec<(&'static str, Check)> {
     backends
 }
 
+#[cfg(any(feature = "batsat", feature = "varisat"))]
 #[test]
-fn each_fixture_holds_its_expected_findings() {
+fn each_legacy_fixture_holds_its_expected_findings() {
     let mut failures = Vec::new();
     for (backend, check) in backends() {
         for fixture in FIXTURES {
@@ -178,7 +188,7 @@ fn each_fixture_holds_its_expected_findings() {
             if found != expected {
                 failures.push(format!("{place}:\nexpected:\n{expected}found:\n{found}"));
             }
-            if report.failed() != fails(fixture) {
+            if report.failed() != common::fails(fixture) {
                 failures.push(format!("{place}: the failure isn't the expected one"));
             }
         }
@@ -193,7 +203,7 @@ fn a_final_pass_turns_the_unresolved_relations_into_failures() {
     let error = "error[relation-unresolved]";
     for fixture in FIXTURES {
         let report = partimento::check_default(&rendered(fixture), &options);
-        let expected = fixture.expected.replace(warning, error);
+        let expected = without_solver(fixture.expected).replace(warning, error);
         assert_eq!(lines(&report), expected, "{}", fixture.name);
         let fails = expected.lines().any(|line| line.starts_with("error"));
         assert_eq!(report.failed(), fails, "{}", fixture.name);
@@ -204,10 +214,12 @@ fn a_final_pass_turns_the_unresolved_relations_into_failures() {
 const GREETING: &str = "rfcs/0001-greetings/01-greeting.toml";
 
 /// The path of the section file [`with_formula`] adds.
+#[cfg(any(feature = "batsat", feature = "varisat"))]
 const EXTRA_PATH: &str = "rfcs/0001-greetings/02-extra.toml";
 
 /// A section file whose requirement EX-0001-009, at line 8, holds `FORMULA` as its `logic` at
 /// line 12.
+#[cfg(any(feature = "batsat", feature = "varisat"))]
 const EXTRA: &str = r#"[section]
 anchor = "extra"
 title = "Extra"
@@ -226,6 +238,7 @@ rationale = "The tests need this requirement."
 
 /// The fixture's tree with a second section file, at [`EXTRA_PATH`], whose requirement holds
 /// `formula`, and the files that `partimento render` generates from both.
+#[cfg(any(feature = "batsat", feature = "varisat"))]
 fn with_formula(fixture: &Fixture, formula: &str) -> Tree {
     let mut tree = tree(fixture);
     let text = EXTRA.replace("FORMULA", formula);
@@ -234,6 +247,7 @@ fn with_formula(fixture: &Fixture, formula: &str) -> Tree {
     with_render(tree)
 }
 
+#[cfg(any(feature = "batsat", feature = "varisat"))]
 #[test]
 fn exactly_one_fails_where_other_formulas_force_both_parts() {
     let fixture = named("16-exactly-one");
@@ -262,6 +276,7 @@ fn exactly_one_fails_where_other_formulas_force_both_parts() {
     }
 }
 
+#[cfg(any(feature = "batsat", feature = "varisat"))]
 #[test]
 fn an_unless_forces_its_requirement_only_where_its_exception_is_false() {
     let fixture = named("17-unless");
@@ -284,13 +299,16 @@ fn an_unless_forces_its_requirement_only_where_its_exception_is_false() {
 }
 
 /// The text that `partimento render` writes for the section at [`GREETING`].
+#[cfg(any(feature = "batsat", feature = "varisat"))]
 const GREETING_TEXT: &str = "rendered/0001-greetings/01-greeting.md";
 
 /// The requirement file that `partimento render` writes for EX-0001-001 of [`GREETING`].
+#[cfg(any(feature = "batsat", feature = "varisat"))]
 const FIRST_REQUIREMENT: &str = ".duvet/requirements/0001-greetings/01-greeting/EX-0001-001.toml";
 
 /// Drift is checked wherever the format rules pass, though a check fails. Every other test here
 /// renders its tree first, so none of them finds drift.
+#[cfg(any(feature = "batsat", feature = "varisat"))]
 #[test]
 fn drift_is_checked_where_the_format_rules_pass_and_a_check_fails() {
     // The fixture renders, and its formulas can't hold together.
@@ -413,11 +431,9 @@ fn a_polarity_conflict_is_found_once_for_each_pair() {
         lead(STREAMS_PATH, 26, "EX-0001-006", "EX-0001-004"),
     ]
     .concat();
-    for (backend, check) in backends() {
-        let report = check(&tree, &Options::default());
-        assert_eq!(lines(&report), expected, "{backend}");
-        assert!(report.failed(), "{backend}");
-    }
+    let report = partimento::check_default(&tree, &Options::default());
+    assert_eq!(lines(&report), expected);
+    assert!(report.failed());
 }
 
 #[cfg(feature = "cli")]
@@ -427,7 +443,7 @@ mod binary {
 
     use partimento::Tree;
 
-    use super::{fails, rendered, FIXTURES};
+    use super::{rendered, without_solver, FIXTURES};
 
     fn run(args: &[&str]) -> Output {
         let program = env!("CARGO_BIN_EXE_partimento");
@@ -461,9 +477,50 @@ mod binary {
             write_tree(&dir, &rendered(fixture));
             let output = run(&["check", "--root", dir.to_str().expect("the path is UTF-8")]);
             let stdout = String::from_utf8_lossy(&output.stdout);
-            assert_eq!(stdout, fixture.expected, "{}", fixture.name);
-            let code = i32::from(fails(fixture));
+            let expected = without_solver(fixture.expected);
+            assert_eq!(stdout, expected, "{}", fixture.name);
+            let code = i32::from(expected.lines().any(|line| line.starts_with("error")));
             assert_eq!(output.status.code(), Some(code), "{}", fixture.name);
+            assert!(output.stderr.is_empty(), "{}", fixture.name);
+        }
+    }
+
+    #[test]
+    fn legacy_solving_requires_explicit_opt_in_and_warns() {
+        for (name, rule) in [
+            ("07-logic-conflict", "unsatisfiable"),
+            ("09-vacuous-condition", "condition-vacuous"),
+        ] {
+            let fixture = super::named(name);
+            let dir = scratch(&format!("checks-legacy-{name}"));
+            write_tree(&dir, &rendered(fixture));
+            let root = dir.to_str().expect("the path is UTF-8");
+            let default = run(&["check", "--root", root, "--format", "json"]);
+            assert_eq!(default.status.code(), Some(0));
+            assert_eq!(default.stdout, b"[]\n");
+            assert!(default.stderr.is_empty());
+
+            let legacy = run(&["check", "--root", root, "--format", "json", "--solve"]);
+            let stderr = String::from_utf8_lossy(&legacy.stderr);
+            assert!(stderr.contains("--solve is deprecated"), "{stderr}");
+            assert!(stderr.contains("external proofs"), "{stderr}");
+            if cfg!(any(feature = "batsat", feature = "varisat")) {
+                assert_eq!(legacy.status.code(), Some(1));
+                let findings: serde_json::Value = serde_json::from_slice(&legacy.stdout).unwrap();
+                assert!(findings
+                    .as_array()
+                    .unwrap()
+                    .iter()
+                    .all(|finding| finding["rule"] == rule));
+                assert!(!findings.as_array().unwrap().is_empty());
+            } else {
+                assert_eq!(legacy.status.code(), Some(2));
+                assert!(legacy.stdout.is_empty());
+                assert!(
+                    stderr.contains("needs a build with `batsat` or `varisat`"),
+                    "{stderr}"
+                );
+            }
         }
     }
 }
