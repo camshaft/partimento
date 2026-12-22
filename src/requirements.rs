@@ -4,33 +4,7 @@ use crate::config::Evidence;
 use crate::model::Block;
 use crate::{fails, load, render, sort, Binding, Finding, NoCache, Tree};
 
-/// The originating requirement table in the input tree.
-#[derive(Clone, Debug, PartialEq, Eq)]
-#[non_exhaustive]
-pub struct RequirementSource {
-    /// The original TOML path, relative to the specification tree's root.
-    pub path: String,
-    /// The one-based line of the `[[requirement]]` header.
-    pub line: u32,
-}
-
-/// One current requirement and its evidence policy.
-#[derive(Clone, Debug, PartialEq, Eq)]
-#[non_exhaustive]
-pub struct Requirement {
-    /// The identifier as declared by the specification.
-    pub id: String,
-    /// The path and anchor used in citations, whether or not the Markdown has been generated.
-    pub target: String,
-    /// The decoded TOML statement with whitespace preserved.
-    pub statement: String,
-    /// The normative level.
-    pub level: String,
-    /// The evidence policy: absent, explicitly empty, or a list of required citation kinds.
-    pub require: Option<Vec<String>>,
-    /// The original location; never a generated file.
-    pub source: RequirementSource,
-}
+pub use partimento_schema::{Requirement, RequirementSource};
 
 /// Reads a tree's requirements from its TOML, without reading generated files. Returns them in
 /// identifier order, or the findings of the same format rules that gate the renderer.
@@ -48,17 +22,14 @@ pub fn requirements(tree: &Tree) -> Result<Vec<Requirement>, Vec<Finding>> {
                     );
                     for block in &section.requirements {
                         let fields = Fields::of(block, &config.evidence);
-                        requirements.push(Requirement {
-                            id: fields.id.to_owned(),
-                            target: render::target(&target, fields.id),
-                            statement: fields.statement.to_owned(),
-                            level: fields.level.to_owned(),
-                            require: fields.require.map(<[String]>::to_vec),
-                            source: RequirementSource {
-                                path: section.file.clone(),
-                                line: block.line,
-                            },
-                        });
+                        requirements.push(Requirement::new(
+                            fields.id.to_owned(),
+                            render::target(&target, fields.id),
+                            fields.statement.to_owned(),
+                            fields.level.to_owned(),
+                            fields.require.map(<[String]>::to_vec),
+                            RequirementSource::new(section.file.clone(), block.line),
+                        ));
                     }
                 }
             }

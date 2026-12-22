@@ -24,6 +24,15 @@ partimento builds with Rust 1.88 or later. Each GitHub release also carries the 
 program built for Linux on x86_64 and aarch64, as `partimento-<target>.tar.gz` with its SHA-256
 sum in `partimento-<target>.tar.gz.sha256`.
 
+## Reading a requirements catalog
+
+`partimento requirements --root <dir>` exports the authored requirements as
+versioned JSON. In Rust, deserialize it as `partimento_schema::CatalogV1`.
+The schema checks the format and version, and preserves the distinction
+between no declared evidence policy (`"require": null`) and an explicit
+empty policy (`"require": []`). It does not read TOML, validate a spec, or
+interpret evidence.
+
 ## A specification tree
 
 A tree holds `spec.toml` at its root, the RFC sources, and the files that `partimento render`
