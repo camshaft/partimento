@@ -15,14 +15,11 @@ pub mod checks;
 pub mod config;
 mod diff;
 pub mod json;
-pub mod logic;
 pub mod model;
 pub mod registry;
 mod render;
 mod requirements;
 pub mod rules;
-#[cfg(any(feature = "batsat", feature = "varisat"))]
-pub mod solver;
 mod source;
 
 pub use diff::{Binding, Change, ChangeKind, VersionChange, VERSION_RAISED};
@@ -135,10 +132,6 @@ pub struct Report {
     /// Each finding, in the order of its file, its line, its rule, its requirement and its
     /// message.
     pub findings: Vec<Finding>,
-    /// The formula set for external tools: each atom, and each formula and condition with the
-    /// requirement, the file and the line it comes from. It is empty where the configuration
-    /// doesn't load.
-    pub formulas: logic::FormulaSet,
 }
 
 impl Report {
@@ -185,52 +178,21 @@ impl Cache for NoCache {
     }
 }
 
-/// Checks the tree without a solver, even if a solver backend is enabled.
-pub fn check_default(tree: &Tree, options: &Options) -> Report {
-    check_default_cached(tree, options, &NoCache)
+/// Checks the tree's structure, references and generated files.
+pub fn check(tree: &Tree, options: &Options) -> Report {
+    check_cached(tree, options, &NoCache)
 }
 
-/// Checks the tree without a solver, keeping the artifacts it builds in `cache`.
-pub fn check_default_cached<C: Cache>(tree: &Tree, options: &Options, cache: &C) -> Report {
-    check_with(tree, options, cache, checks::build)
-}
-
-/// Checks the tree with the legacy solver backend `B`.
-#[cfg(any(feature = "batsat", feature = "varisat"))]
-#[deprecated(note = "use solver-free checks and verify requirements in external proofs")]
-#[allow(deprecated)]
-pub fn check<B: solver::Backend + Default>(tree: &Tree, options: &Options) -> Report {
-    check_cached::<B, NoCache>(tree, options, &NoCache)
-}
-
-/// Checks the tree with the legacy solver backend `B`, keeping its artifacts in `cache`.
-#[cfg(any(feature = "batsat", feature = "varisat"))]
-#[deprecated(note = "use solver-free checks and verify requirements in external proofs")]
-pub fn check_cached<B: solver::Backend + Default, C: Cache>(
-    tree: &Tree,
-    options: &Options,
-    cache: &C,
-) -> Report {
-    check_with(tree, options, cache, |config, set, findings| {
-        checks::check_cached::<B, C>(config, set, cache, findings)
-    })
-}
-
-fn check_with<C: Cache>(
-    tree: &Tree,
-    options: &Options,
-    cache: &C,
-    check: impl FnOnce(&config::Config, &model::Set, &mut Vec<Finding>) -> logic::FormulaSet,
-) -> Report {
+/// Checks the tree, keeping parsed sections and generated files in the supplied cache.
+pub fn check_cached<C: Cache>(tree: &Tree, options: &Options, cache: &C) -> Report {
     let mut findings = Vec::new();
-    let mut formulas = logic::FormulaSet::default();
     // A set that breaks a format rule doesn't render, so the drift of its generated files is
     // checked only once its format rules pass. The registry isn't a source of the render, so its
     // findings don't stop the drift check.
     if let Some((config, set)) = load(tree, cache, &mut findings) {
         let renders = !fails(&findings);
         registry::check(tree, &config, &set, &mut findings);
-        formulas = check(&config, &set, &mut findings);
+        checks::check(&config, &set, &mut findings);
         if renders {
             let paths = render::Paths::of(&config.paths);
             let sections = render::sections(&set, &config.evidence);
@@ -246,7 +208,7 @@ fn check_with<C: Cache>(
         }
     }
     sort(&mut findings);
-    Report { findings, formulas }
+    Report { findings }
 }
 
 /// Each requirement added, changed and retired from `base` to `head`, two trees of one set, in

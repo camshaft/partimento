@@ -235,8 +235,6 @@ hold:
 - `label`;
 - `relations`, each a table with a `kind` and a `target` requirement, where the kind is
   `depends_on`, `implies`, `refines`, `conflicts_with` or `supersedes`;
-- `compose`, one of `atomic`, `all_of`, `any_of`, `exactly_one` and `unless`, with its `parts`;
-- `conditions` and `logic`;
 - `params`, each a table that holds the parameter's `name`, its `type`, its `unit`, and either
   its `bound` (`min`, `max` or `exact`) with its `value`, or its `source`;
 - `same_contract_version`, an array of two or more RFC numbers, the requirement's own RFC among
@@ -250,14 +248,6 @@ the system runs, or `source = "contract"`, read from a parameter of the same nam
 RFC. A parameter with a source doesn't hold a `bound`: the bounds that other parameters of the same
 name state hold on its value. The check that a name has one type and one unit reads it, and the
 comparisons of minimum, maximum and exact bounds leave it out.
-
-The last of two or more levels, such as `MAY`, is permissive: a requirement at that level allows
-something, so it adds neither a formula nor a condition to the formula set that the consistency
-checks read, from itself, its composition, its logic, its relations or its conditions. Its fields
-are still checked, and the other checks of the requirements still read it: its `depends_on`,
-`implies` and `refines` relations count in the chains that lead a required requirement to a
-forbidden one, its `implies` and `refines` relations count in cycles, and its parameters' bounds
-count with the others'.
 
 ### The registry
 
@@ -333,7 +323,6 @@ with 1.
 
 ```text
 partimento check [--root <dir>] [--format text|json] [--final] [--cache <dir>]
-                 [--formulas <file>] [--solve]
 ```
 
 `check` reads the tree at `--root`, the current directory where it is left out, and prints
@@ -360,8 +349,7 @@ the requirement's part. The check runs:
   entry matches a kind table, and that the registry holds an entry of each format of each kind
   table;
 - the checks of the requirements: relation targets, system boundaries, relation cycles, a
-  required requirement whose relations lead to a forbidden one, formula and composition syntax,
-  and parameter bounds;
+  required requirement whose relations lead to a forbidden one, and parameter bounds;
 - that each generated file matches what `partimento render` writes from the sources, where the
   format rules pass.
 
@@ -375,15 +363,8 @@ wrong or a file can't be read or written.
 - `--cache <dir>` keeps what the check builds from each section file in `<dir>`, a file for
   each key, and reads it back in later checks. A check returns the same findings with the cache
   and without it.
-- `--formulas <file>` exports the formula set for external tools as JSON with the arrays
-  `atoms`, `formulas` and `conditions`. Each atom holds its `id`, `rfc`, `section`, `level` and
-  `polarity`, `null` where its requirement doesn't hold the field. Each formula holds its `formula`, an
-  object whose one key is its kind, `atom`, `not`, `and`, `or`, `implies` or `iff`; its `origin`, the
-  `requirement`, `file` and `line` it comes from; and its `relation`, the `kind` and `target` of
-  the relation it states, or `null`. Each condition holds its `atom` and its `origin`.
-- `--solve` is deprecated. With an explicitly enabled solver feature, it also checks formula
-  consistency and condition vacuity. Ordinary checks do not run a solver or prove the
-  requirements; use external proofs for that.
+
+A successful check does not prove the requirements. Use the requirements catalog as input to external proofs.
 
 ## partimento render
 
@@ -480,7 +461,7 @@ change of `label` or `rationale` alone doesn't.
 
 ```toml
 [dependencies]
-partimento = { version = "0.2", default-features = false, features = ["batsat"] }
+partimento = { version = "0.8", default-features = false }
 ```
 
 The library reads only the `Tree` it is given: the tree's files, by their paths relative to its
@@ -489,10 +470,10 @@ environment or the clock, or print anything, and two checks of the same tree ret
 report.
 
 ```rust
-use partimento::{check_default, Options, Tree};
+use partimento::{check, Options, Tree};
 
 fn passes(tree: &Tree) -> bool {
-    let report = check_default(tree, &Options::default());
+    let report = check(tree, &Options::default());
     for finding in &report.findings {
         println!("{finding}");
     }
@@ -503,13 +484,11 @@ fn passes(tree: &Tree) -> bool {
 `render` returns a tree of the generated files, `plan` the files a render of a tree writes and
 removes, `requirements` the original TOML requirements and their citation policies, and `diff`
 the changes between two trees. `json::requirements` serializes the requirements artifact, and
-`check_default_cached` runs the same solver-free check with a supplied `Cache`.
+`check_cached` runs the same check with a supplied `Cache`.
 
 ## Features
 
 - `cli`, on by default: the `partimento` program.
-- `batsat` and `varisat`, both off by default: optional backends for deprecated solver checks.
-  For example, build with `cargo build --features batsat` to use `partimento check --solve`.
 
 ## License
 

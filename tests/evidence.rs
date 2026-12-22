@@ -131,7 +131,7 @@ fn a_rendered_set_with_evidence_passes_its_check() {
     let rendered = partimento::render(&set).unwrap();
     set.files.extend(rendered.files);
     let options = Options { final_pass: true };
-    let report = partimento::check_default(&set, &options);
+    let report = partimento::check(&set, &options);
     assert!(!report.failed(), "{:?}", report.findings);
 }
 

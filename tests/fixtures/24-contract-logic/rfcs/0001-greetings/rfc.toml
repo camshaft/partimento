@@ -1,5 +1,0 @@
-number = 1
-title = "Greetings"
-area = "platform"
-abstract = "How the program greets a person when it starts and when it stops."
-retired = []

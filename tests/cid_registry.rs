@@ -113,7 +113,7 @@ fn entries_with(old: &str, new: &str) -> String {
 }
 
 fn check(tree: &Tree) -> Report {
-    partimento::check_default(tree, &Options::default())
+    partimento::check(tree, &Options::default())
 }
 
 /// The findings as the command prints them, one a line.

@@ -2,3 +2,8 @@
 # Publish only on the merge of the release pull request that release-plz opens, never on another
 # push to main.
 release_always = false
+
+[[package]]
+name = "partimento"
+# The static binary workflow attaches its archives to this tag.
+git_tag_name = "v{{ version }}"

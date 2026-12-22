@@ -1,11 +1,8 @@
-//! The time a check of a generated set of 2,500 requirements takes, printed in each CI run's log. The test asserts that the check passes and that its
-//! formula set holds each requirement as an atom; it doesn't bound the time.
-//!
-//! The test runs without the test harness, so its output shows in the log as it is printed.
+//! Times a structural check of 2,500 generated requirements without a time threshold.
 
 use std::time::Instant;
 
-use partimento::{ByteVec, Options, Report, Tree};
+use partimento::{ByteVec, Options, Tree};
 
 /// The RFCs of the generated set.
 const RFCS: usize = 25;
@@ -35,26 +32,6 @@ first = 100
 last = 199
 "#;
 
-/// A check of a tree under one backend.
-type Check = fn(&Tree, &Options) -> Report;
-
-/// The ordinary check and each enabled legacy backend.
-#[allow(unused_mut, deprecated)]
-fn checks() -> Vec<(&'static str, Check)> {
-    let mut backends: Vec<(&'static str, Check)> = vec![("no solver", partimento::check_default)];
-    #[cfg(feature = "batsat")]
-    {
-        use partimento::solver::Batsat;
-        backends.push(("batsat", partimento::check::<Batsat>));
-    }
-    #[cfg(feature = "varisat")]
-    {
-        use partimento::solver::Varisat;
-        backends.push(("varisat", partimento::check::<Varisat>));
-    }
-    backends
-}
-
 /// The identifier of requirement `n` of the RFC.
 fn id(rfc: usize, n: usize) -> String {
     format!("EX-{rfc:04}-{n:03}")
@@ -66,8 +43,7 @@ fn relation(kind: &str, target: String) -> String {
 }
 
 /// Requirement `k` of the section file `part` of the RFC. Each requirement but the first of its
-/// section depends on the one before it, and some of them imply, hold a condition, a `logic`
-/// formula or a composition of two parts, so the set holds each kind of formula.
+/// section depends on the one before it, and a few add an implication.
 fn requirement(rfc: usize, part: usize, k: usize) -> String {
     let n = (part - 1) * REQUIREMENTS + k;
     let mut lines = vec![
@@ -89,24 +65,6 @@ fn requirement(rfc: usize, part: usize, k: usize) -> String {
     }
     if !relations.is_empty() {
         lines.push(format!("relations = [{}]", relations.join(", ")));
-    }
-    if k.is_multiple_of(5) {
-        lines.push(format!("conditions = [\"{}\"]", id(rfc, n - 1)));
-    }
-    if k == 3 || k == 23 {
-        lines.push(format!(
-            "logic = [\"{} -> {}\"]",
-            id(rfc, n),
-            id(rfc, n - 1)
-        ));
-    }
-    if k == 24 {
-        lines.push("compose = \"any_of\"".to_string());
-        lines.push(format!(
-            "parts = [\"{}\", \"{}\"]",
-            id(rfc, n - 3),
-            id(rfc, n - 2)
-        ));
     }
     lines.join("\n") + "\n"
 }
@@ -159,22 +117,9 @@ fn generated() -> Tree {
 fn main() {
     let tree = generated();
     let count = RFCS * PARTS * REQUIREMENTS;
-    for (backend, check) in checks() {
-        let start = Instant::now();
-        let report = check(&tree, &Options::default());
-        let millis = start.elapsed().as_secs_f64() * 1000.0;
-        for finding in &report.findings {
-            eprintln!("{finding}");
-        }
-        assert!(
-            report.findings.is_empty(),
-            "the check finds nothing in the set"
-        );
-        assert_eq!(
-            report.formulas.atoms.len(),
-            count,
-            "each requirement is an atom"
-        );
-        println!("check of {count} generated requirements under {backend}: {millis:.1} ms");
-    }
+    let start = Instant::now();
+    let report = partimento::check(&tree, &Options::default());
+    assert!(report.findings.is_empty(), "{:#?}", report.findings);
+    let millis = start.elapsed().as_secs_f64() * 1000.0;
+    println!("check of {count} generated requirements: {millis:.1} ms");
 }

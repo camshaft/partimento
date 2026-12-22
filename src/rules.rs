@@ -57,11 +57,7 @@ const REQUIREMENT_FIELDS: &[&str] = &[
     "level",
     "polarity",
     "statement",
-    "conditions",
-    "compose",
-    "parts",
     "relations",
-    "logic",
     "params",
     "binds_to",
     SAME_VERSION,
@@ -78,7 +74,6 @@ const REQUIRED_REQUIREMENT_FIELDS: &[&str] = &[
 const SECTION_FIELDS: &[&str] = &["anchor", "title", "problem", "motivation", "prose"];
 const REQUIRED_SECTION_FIELDS: &[&str] = &["anchor", "title", "problem", "motivation"];
 const POLARITIES: &[&str] = &["required", "forbidden"];
-const COMPOSITIONS: &[&str] = &["atomic", "all_of", "any_of", "exactly_one", "unless"];
 const BINDINGS: &[&str] = &["system", "process"];
 /// The requirement field that lists the RFCs that hold one contract version, the requirement's
 /// own RFC among them.
@@ -471,7 +466,6 @@ fn check_block<'a>(
 
     let level = choice(&mut place, block, "level", &cx.levels);
     let polarity = choice(&mut place, block, "polarity", POLARITIES);
-    choice(&mut place, block, "compose", COMPOSITIONS);
     choice(&mut place, block, "binds_to", BINDINGS);
 
     let Some(field) = block.field("statement") else {
@@ -528,7 +522,6 @@ fn key_word_problem(found: &[String], expected: &str) -> Option<String> {
 /// The type a requirement field's value has, where `value` has another.
 fn expected_kind(key: &str, value: &Value) -> Option<&'static str> {
     let (kind, matches) = match key {
-        "conditions" | "parts" | "logic" => ("an array of strings", all(value, Value::is_str)),
         "relations" | "params" => ("an array of tables", all(value, Value::is_table)),
         _ => ("a string", value.is_str()),
     };

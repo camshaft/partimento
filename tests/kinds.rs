@@ -180,7 +180,7 @@ fn with_file(path: &str, text: &str) -> Tree {
 }
 
 fn check(tree: &Tree) -> Report {
-    partimento::check_default(tree, &Options::default())
+    partimento::check(tree, &Options::default())
 }
 
 /// The findings as the command prints them, one a line.
@@ -344,7 +344,7 @@ fn a_defined_by_of_the_section_file_of_either_kind_table_of_one_name_isnt_report
 fn a_check_through_a_cache_reads_the_kind_tables_from_the_cached_load() {
     let (tree, options) = (with_file(REGISTRY, MISSING), Options::default());
     let cache = Memory::default();
-    let check = || partimento::check_default_cached(&tree, &options, &cache);
+    let check = || partimento::check_cached(&tree, &options, &cache);
     let first = check();
     assert_eq!(cache.returned.get(), 0);
     let second = check();

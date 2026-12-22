@@ -1,9 +1,0 @@
-[[rfc]]
-number = 1
-title = "Greetings"
-area = "platform"
-
-[[rfc]]
-number = 200
-title = "Scheduling"
-area = "orchestration"
