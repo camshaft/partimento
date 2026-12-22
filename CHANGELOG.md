@@ -7,6 +7,19 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+## [0.8.0](https://github.com/camshaft/partimento/compare/v0.7.4...v0.8.0) - 2026-12-22
+
+### Added
+
+- export structured requirements from TOML ([#116](https://github.com/camshaft/partimento/pull/116))
+- register multiformats identifiers in the registry
+- write the kinds of citation each binding needs into its requirement files
+
+### Other
+
+- Remove built-in SAT solving ([#118](https://github.com/camshaft/partimento/pull/118))
+- Share the versioned requirements catalog schema ([#117](https://github.com/camshaft/partimento/pull/117))
+
 ### Removed
 
 - Built-in SAT solving, formula export, and the associated requirement fields
