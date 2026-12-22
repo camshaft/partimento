@@ -231,3 +231,69 @@ fn direct_export_retains_parsed_statement_whitespace_and_escaping() {
     assert_eq!(json["requirements"][0]["statement"], items[0].statement);
     assert!(json["requirements"][0]["require"].is_null());
 }
+
+#[test]
+fn catalog_schema_rejects_wrong_headers_and_missing_policy_field() {
+    use partimento_schema::CatalogV1;
+
+    let items = partimento::requirements(&tree("")).unwrap();
+    let wire = partimento::json::requirements(&items, "");
+    let catalog: CatalogV1 = serde_json::from_str(&wire).unwrap();
+    assert_eq!(catalog.requirements, items);
+    assert_eq!(serde_json::to_string(&catalog).unwrap(), wire);
+    assert!(serde_json::from_str::<CatalogV1>(
+        &wire.replace("\"schema_version\":1", "\"schema_version\":2")
+    )
+    .is_err());
+    assert!(
+        serde_json::from_str::<CatalogV1>(&wire.replace("partimento-requirements", "unknown"))
+            .is_err()
+    );
+    assert!(serde_json::from_str::<CatalogV1>(&wire.replace("\"require\":null,", "")).is_err());
+}
+
+#[cfg(all(feature = "cli", not(target_arch = "wasm32")))]
+#[test]
+fn cli_requirements_decode_as_the_shared_schema() {
+    use partimento_schema::CatalogV1;
+    use std::{fs, process::Command};
+
+    let source = tree("\n[evidence]\nprocess = []\n");
+    let root = std::env::temp_dir().join(format!("partimento-cli-schema-{}", std::process::id()));
+    fs::create_dir(&root).unwrap();
+    struct Cleanup(std::path::PathBuf);
+    impl Drop for Cleanup {
+        fn drop(&mut self) {
+            let _ = fs::remove_dir_all(&self.0);
+        }
+    }
+    let root = Cleanup(root);
+    for (path, bytes) in &source.files {
+        let destination = root.0.join(path);
+        fs::create_dir_all(destination.parent().unwrap()).unwrap();
+        fs::write(destination, bytes.copy_to_bytes()).unwrap();
+    }
+
+    let output = Command::new(env!("CARGO_BIN_EXE_partimento"))
+        .args(["requirements", "--root"])
+        .arg(&root.0)
+        .args(["--path-prefix", "module/spec"])
+        .output()
+        .unwrap();
+    assert!(
+        output.status.success(),
+        "{}",
+        String::from_utf8_lossy(&output.stderr)
+    );
+    let catalog: CatalogV1 = serde_json::from_slice(&output.stdout).unwrap();
+    let items = &catalog.requirements;
+    assert_eq!(items[0].id, "EX-0001-001");
+    assert_eq!(items[0].require, None);
+    assert_eq!(items[1].id, "EX-0001-002");
+    assert_eq!(items[1].require, Some(Vec::new()));
+    assert_eq!(
+        items[0].source.path,
+        "module/spec/rfcs/0001-rules/01-rules.toml"
+    );
+    assert!(items[1].target.starts_with("module/spec/rendered/"));
+}
