@@ -19,12 +19,11 @@ varisat = ["dep:varisat"]
 [dependencies]
 batsat = { version = "0.6", optional = true }
 etude-bytevec = "0.1"
+partimento-schema = { version = "0.1.0", path = "partimento-schema" }
 serde = { version = "1", features = ["derive"] }
+serde_json = "1"
 toml = { version = "0.9", default-features = false, features = ["parse", "serde", "std"] }
 varisat = { version = "0.2.2", optional = true }
-
-[dev-dependencies]
-serde_json = "1"
 
 [[bin]]
 name = "partimento"
@@ -36,3 +35,6 @@ required-features = ["cli"]
 name = "timing"
 path = "tests/timing.rs"
 harness = false
+
+[workspace]
+members = ["partimento-schema"]

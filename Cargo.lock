@@ -167,10 +167,18 @@ version = "0.7.4"
 dependencies = [
  "batsat",
  "etude-bytevec",
+ "partimento-schema",
  "serde",
  "serde_json",
  "toml",
  "varisat",
+]
+
+[[package]]
+name = "partimento-schema"
+version = "0.1.0"
+dependencies = [
+ "serde",
 ]
 
 [[package]]

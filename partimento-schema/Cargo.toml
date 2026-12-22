@@ -1,0 +1,11 @@
+[package]
+name = "partimento-schema"
+version = "0.1.0"
+edition = "2021"
+rust-version = "1.88"
+description = "Versioned wire schema for Partimento requirements catalogs"
+license = "MIT"
+repository = "https://github.com/camshaft/partimento"
+
+[dependencies]
+serde = { version = "1", features = ["derive"] }
