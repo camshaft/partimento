@@ -75,7 +75,7 @@ fn with_shared(key: &str) -> Tree {
 #[test]
 fn the_fixture_with_each_value_changed_passes() {
     for final_pass in [false, true] {
-        let report = partimento::check_default(&tree(FILES), &Options { final_pass });
+        let report = partimento::check(&tree(FILES), &Options { final_pass });
         assert!(report.findings.is_empty(), "{}", lines(&report));
         assert!(!report.failed());
     }
@@ -96,7 +96,7 @@ fn each_value_the_check_reads_comes_from_spec_toml() {
         ("rfcs", model::LAYOUT, 1),
     ];
     for (key, rule, count) in cases {
-        let report = partimento::check_default(&with_shared(key), &Options::default());
+        let report = partimento::check(&with_shared(key), &Options::default());
         assert_eq!(report.findings.len(), count, "{key}:\n{}", lines(&report));
         for finding in &report.findings {
             assert_eq!(finding.rule, rule, "{key}: {finding}");

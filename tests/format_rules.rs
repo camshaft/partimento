@@ -169,7 +169,7 @@ fn tree(files: &[(&str, &str)]) -> Tree {
 }
 
 fn check(files: &[(&str, &str)]) -> Report {
-    partimento::check_default(&tree(files), &Options::default())
+    partimento::check(&tree(files), &Options::default())
 }
 
 /// `CLEAN` with the files that `partimento render` generates for it, which the drift rule asks for.
@@ -213,7 +213,7 @@ fn each_identifier_and_field_finding_is_at_its_place() {
         ("identifier-retired", broken, 19, Some("EX-0001-003")),
         ("field-missing", broken, 24, Some("EX-0001-004")),
         ("field-value", broken, 35, Some("EX-0001-005")),
-        ("field-value", broken, 38, Some("EX-0001-005")),
+        ("field-unknown", broken, 38, Some("EX-0001-005")),
         ("identifier-retired", meta, 7, Some("EX-0002-001")),
         ("identifier-form", meta, 8, Some("EX-9")),
     ];
@@ -239,7 +239,7 @@ fn each_configuration_case_fails_at_its_line() {
 
 #[test]
 fn a_tree_that_breaks_no_rule_has_no_finding() {
-    let report = partimento::check_default(&clean(), &Options::default());
+    let report = partimento::check(&clean(), &Options::default());
     assert!(report.findings.is_empty(), "{}", lines(&report));
     assert!(!report.failed());
 }
@@ -335,7 +335,7 @@ fn a_supersedes_relation_targets_an_identifier_a_section_file_retires() {
     let mut tree = tree(&files);
     let generated = partimento::render(&tree).expect("the tree renders");
     tree.files.extend(generated.files);
-    let report = partimento::check_default(&tree, &Options::default());
+    let report = partimento::check(&tree, &Options::default());
     assert!(report.findings.is_empty(), "{}", lines(&report));
 }
 

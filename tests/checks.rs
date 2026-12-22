@@ -1,38 +1,23 @@
-//! The fixtures of checks 1 to 5, each checked through the library under each enabled solver
-//! backend and, with the `cli` feature, through the command.
-//!
-//! The files of each fixture are embedded at compile time, so the library's tests read no file
-//! and run on wasm32 too. A fixture holds its sources alone: each test adds the files that
-//! `partimento render` generates from them, which the drift rule asks for, so that a fixture's
-//! findings are those of the checks.
+//! Structural and reference fixtures, checked through the library and CLI.
 
 #[macro_use]
 mod common;
 
-use common::{fails, lines, tree, Fixture};
-use partimento::solver::{Answer, Backend, Lit};
-use partimento::{ByteVec, Options, Report, Tree};
+use common::{lines, tree, Fixture};
+use partimento::{ByteVec, Options, Tree};
 
 const FIXTURES: &[Fixture] = &[
     fixture!("03-unresolved-relation"),
     fixture!("04-relation-cycle"),
-    fixture!("06-minimal-conflict"),
-    fixture!("07-logic-conflict"),
     fixture!(
         "08-system-boundary",
         "rfcs/0200-scheduling/rfc.toml",
         "rfcs/0200-scheduling/01-schedule.toml"
     ),
-    fixture!("09-vacuous-condition"),
     fixture!("10-parameter-bounds"),
-    fixture!("16-exactly-one"),
-    fixture!("17-unless"),
-    fixture!("20-minimal-core"),
     fixture!("21-polarity-conflict"),
-    fixture!("22-malformed-formulas"),
     fixture!("23-supersedes"),
     fixture!("25-supersedes-bound"),
-    fixture!("26-supersedes-part"),
     fixture!(
         "27-supersedes-findings",
         "rfcs/0200-scheduling/rfc.toml",
@@ -40,26 +25,12 @@ const FIXTURES: &[Fixture] = &[
     ),
     fixture!("28-supersedes-cycle"),
     fixture!("29-supersedes-self"),
-    fixture!(
-        "24-contract-logic",
-        "rfcs/0100-transfer/rfc.toml",
-        "rfcs/0100-transfer/01-transfer.toml",
-        "rfcs/0200-scheduling/rfc.toml",
-        "rfcs/0200-scheduling/01-schedule.toml"
-    ),
-    fixture!("29-unresolved-parts"),
-    fixture!(
-        "30-boundary-parts",
-        "rfcs/0200-scheduling/rfc.toml",
-        "rfcs/0200-scheduling/01-schedule.toml"
-    ),
     fixture!("31-first-level"),
     fixture!(
         "32-bounds-across-rfcs",
         "rfcs/0002-farewells/rfc.toml",
         "rfcs/0002-farewells/01-farewell.toml"
     ),
-    fixture!("33-exactly-one-logic"),
     fixture!(
         "34-planned-from-directory",
         "rfcs/0002-farewells/rfc.toml",
@@ -81,14 +52,11 @@ const FIXTURES: &[Fixture] = &[
         "rfcs/0102-relay/rfc.toml",
         "rfcs/0900-base/rfc.toml"
     ),
-    fixture!("38-permissive-level"),
     fixture!("39-binding-and-rationale"),
     fixture!("41-permissive-cycle"),
     fixture!("42-permissive-polarity"),
-    fixture!("43-permissive-condition"),
     fixture!("44-sourced-parameter"),
     fixture!("45-sourced-bound"),
-    fixture!("48-logic-to-forbidden"),
 ];
 
 /// The listed fixture of that name.
@@ -111,88 +79,13 @@ fn rendered(fixture: &Fixture) -> Tree {
     with_render(tree(fixture))
 }
 
-/// Each finding's rule, file and line.
-fn places(report: &Report) -> Vec<(&str, &str, u32)> {
-    let mut places = Vec::new();
-    for finding in &report.findings {
-        let (rule, file) = (finding.rule.as_str(), finding.file.as_str());
-        places.push((rule, file, finding.line));
-    }
-    places
-}
-
-/// A backend that answers each `Unsat` with every assumption as its core, the widest core a
-/// backend may answer, so that the checks narrow it to a minimal one themselves.
-#[derive(Default)]
-struct Wide<B>(B);
-
-impl<B: Backend> Backend for Wide<B> {
-    fn new_var(&mut self) -> Lit {
-        self.0.new_var()
-    }
-
-    fn add_clause(&mut self, clause: &[Lit]) {
-        self.0.add_clause(clause);
-    }
-
-    fn solve(&mut self, assumptions: &[Lit]) -> Answer {
-        match self.0.solve(assumptions) {
-            Answer::Sat => Answer::Sat,
-            Answer::Unsat { .. } => Answer::Unsat {
-                core: assumptions.to_vec(),
-            },
-        }
-    }
-}
-
-/// A check of a tree under one backend.
-type Check = fn(&Tree, &Options) -> Report;
-
-/// Each enabled backend by its name, and each again behind [`Wide`].
-fn backends() -> Vec<(&'static str, Check)> {
-    let mut backends: Vec<(&'static str, Check)> = Vec::new();
-    #[cfg(feature = "batsat")]
-    {
-        use partimento::solver::Batsat;
-        backends.push(("batsat", partimento::check::<Batsat>));
-        backends.push(("wide batsat", partimento::check::<Wide<Batsat>>));
-    }
-    #[cfg(feature = "varisat")]
-    {
-        use partimento::solver::Varisat;
-        backends.push(("varisat", partimento::check::<Varisat>));
-        backends.push(("wide varisat", partimento::check::<Wide<Varisat>>));
-    }
-    backends
-}
-
-#[test]
-fn each_fixture_holds_its_expected_findings() {
-    let mut failures = Vec::new();
-    for (backend, check) in backends() {
-        for fixture in FIXTURES {
-            let report = check(&rendered(fixture), &Options::default());
-            let found = lines(&report);
-            let (name, expected) = (fixture.name, fixture.expected);
-            let place = format!("{name} under {backend}");
-            if found != expected {
-                failures.push(format!("{place}:\nexpected:\n{expected}found:\n{found}"));
-            }
-            if report.failed() != fails(fixture) {
-                failures.push(format!("{place}: the failure isn't the expected one"));
-            }
-        }
-    }
-    assert!(failures.is_empty(), "{}", failures.join("\n"));
-}
-
 #[test]
 fn a_final_pass_turns_the_unresolved_relations_into_failures() {
     let options = Options { final_pass: true };
     let warning = "warning[relation-unresolved]";
     let error = "error[relation-unresolved]";
     for fixture in FIXTURES {
-        let report = partimento::check_default(&rendered(fixture), &options);
+        let report = partimento::check(&rendered(fixture), &options);
         let expected = fixture.expected.replace(warning, error);
         assert_eq!(lines(&report), expected, "{}", fixture.name);
         let fails = expected.lines().any(|line| line.starts_with("error"));
@@ -202,126 +95,6 @@ fn a_final_pass_turns_the_unresolved_relations_into_failures() {
 
 /// The path of RFC 0001's first section file.
 const GREETING: &str = "rfcs/0001-greetings/01-greeting.toml";
-
-/// The path of the section file [`with_formula`] adds.
-const EXTRA_PATH: &str = "rfcs/0001-greetings/02-extra.toml";
-
-/// A section file whose requirement EX-0001-009, at line 8, holds `FORMULA` as its `logic` at
-/// line 12.
-const EXTRA: &str = r#"[section]
-anchor = "extra"
-title = "Extra"
-problem = "A test needs one more formula."
-motivation = "The formula constrains the other requirements."
-
-[[requirement]]
-id = "EX-0001-009"
-level = "SHOULD"
-polarity = "required"
-statement = "The program SHOULD print the time."
-logic = ["FORMULA"]
-binds_to = "system"
-rationale = "The tests need this requirement."
-"#;
-
-/// The fixture's tree with a second section file, at [`EXTRA_PATH`], whose requirement holds
-/// `formula`, and the files that `partimento render` generates from both.
-fn with_formula(fixture: &Fixture, formula: &str) -> Tree {
-    let mut tree = tree(fixture);
-    let text = EXTRA.replace("FORMULA", formula);
-    let path = EXTRA_PATH.to_string();
-    tree.files.insert(path, ByteVec::from(text));
-    with_render(tree)
-}
-
-#[test]
-fn exactly_one_fails_where_other_formulas_force_both_parts() {
-    let fixture = named("16-exactly-one");
-    let tree = with_formula(fixture, "EX-0001-002 & EX-0001-003");
-    // The exclusion at the `compose` line and the extra formula, with the requirement at its
-    // `id` line or its `<->` formula at the `compose` line, either of which makes it hold.
-    let asserted = [
-        ("unsatisfiable", GREETING, 10),
-        ("unsatisfiable", GREETING, 14),
-        ("unsatisfiable", EXTRA_PATH, 12),
-    ];
-    let composed = [
-        ("unsatisfiable", GREETING, 14),
-        ("unsatisfiable", GREETING, 14),
-        ("unsatisfiable", EXTRA_PATH, 12),
-    ];
-    let exclusion = "`(EX-0001-001 -> exactly_one(EX-0001-002, EX-0001-003))`";
-    for (backend, check) in backends() {
-        let report = check(&tree, &Options::default());
-        let found = places(&report);
-        let shown = lines(&report);
-        let either = found == asserted || found == composed;
-        assert!(either, "{backend}: {shown}");
-        assert!(shown.contains(exclusion), "{backend}: {shown}");
-        assert!(report.failed(), "{backend}");
-    }
-}
-
-#[test]
-fn an_unless_forces_its_requirement_only_where_its_exception_is_false() {
-    let fixture = named("17-unless");
-    // Where the exception is false, the requirement holds: denying both fails.
-    let tree = with_formula(fixture, "!EX-0001-001 & !EX-0001-002");
-    let expected = [
-        ("unsatisfiable", GREETING, 14),
-        ("unsatisfiable", EXTRA_PATH, 12),
-    ];
-    for (backend, check) in backends() {
-        let report = check(&tree, &Options::default());
-        assert_eq!(places(&report), expected, "{backend}: {}", lines(&report));
-    }
-    // Where the exception is true, the requirement may not hold.
-    let tree = with_formula(fixture, "!EX-0001-001 & EX-0001-002");
-    for (backend, check) in backends() {
-        let report = check(&tree, &Options::default());
-        assert_eq!(lines(&report), "", "{backend}");
-    }
-}
-
-/// The text that `partimento render` writes for the section at [`GREETING`].
-const GREETING_TEXT: &str = "rendered/0001-greetings/01-greeting.md";
-
-/// The requirement file that `partimento render` writes for EX-0001-001 of [`GREETING`].
-const FIRST_REQUIREMENT: &str = ".duvet/requirements/0001-greetings/01-greeting/EX-0001-001.toml";
-
-/// Drift is checked wherever the format rules pass, though a check fails. Every other test here
-/// renders its tree first, so none of them finds drift.
-#[test]
-fn drift_is_checked_where_the_format_rules_pass_and_a_check_fails() {
-    // The fixture renders, and its formulas can't hold together.
-    let fixture = named("07-logic-conflict");
-    let generated = partimento::render(&tree(fixture)).expect("the format rules pass");
-    let mut sources = tree(fixture);
-    sources.files.extend(generated.files);
-    let conflict = [
-        ("unsatisfiable", GREETING, 10),
-        ("unsatisfiable", GREETING, 14),
-        ("unsatisfiable", GREETING, 19),
-    ];
-    // The section's text left out, and a requirement file edited by hand.
-    let mut missing = sources.clone();
-    assert!(missing.files.remove(GREETING_TEXT).is_some());
-    let mut edited = sources.clone();
-    let text = ByteVec::from("edited by hand\n".to_string());
-    let path = FIRST_REQUIREMENT.to_string();
-    assert!(edited.files.insert(path, text).is_some());
-    for (backend, check) in backends() {
-        let report = check(&sources, &Options::default());
-        assert_eq!(places(&report), conflict, "{backend}: {}", lines(&report));
-        for (changed, drift) in [(&missing, GREETING_TEXT), (&edited, FIRST_REQUIREMENT)] {
-            let report = check(changed, &Options::default());
-            let mut expected = vec![("drift", drift, 1)];
-            expected.extend(conflict);
-            assert_eq!(places(&report), expected, "{backend}: {}", lines(&report));
-            assert!(report.failed(), "{backend}");
-        }
-    }
-}
 
 /// The path of the section file that [`a_polarity_conflict_is_found_once_for_each_pair`] adds
 /// beside the polarity fixture's.
@@ -413,10 +186,54 @@ fn a_polarity_conflict_is_found_once_for_each_pair() {
         lead(STREAMS_PATH, 26, "EX-0001-006", "EX-0001-004"),
     ]
     .concat();
-    for (backend, check) in backends() {
-        let report = check(&tree, &Options::default());
-        assert_eq!(lines(&report), expected, "{backend}");
-        assert!(report.failed(), "{backend}");
+    let report = partimento::check(&tree, &Options::default());
+    assert_eq!(lines(&report), expected);
+    assert!(report.failed());
+}
+
+#[test]
+fn render_drift_is_reported_alongside_reference_failures() {
+    let fixture = named("04-relation-cycle");
+    let tree = tree(fixture);
+    let report = partimento::check(&tree, &Options::default());
+    assert!(report.failed());
+    assert!(report
+        .findings
+        .iter()
+        .any(|finding| finding.rule == "relation-cycle"));
+    assert!(report
+        .findings
+        .iter()
+        .any(|finding| finding.rule == "drift"));
+}
+
+#[test]
+fn solver_only_fields_are_not_silently_ignored() {
+    let fixture = named("21-polarity-conflict");
+    for (key, value) in [
+        ("logic", r#"["EX-0001-001"]"#),
+        ("conditions", r#"["EX-0001-001"]"#),
+        ("compose", r#""atomic""#),
+        ("parts", "[]"),
+    ] {
+        let mut tree = tree(fixture);
+        let file = tree
+            .files
+            .get_mut(GREETING)
+            .expect("the fixture holds the greeting");
+        let input = file.copy_to_bytes();
+        let input = std::str::from_utf8(&input).expect("the fixture is UTF-8");
+        *file = ByteVec::from(format!("{input}\n{key} = {value}\n"));
+        let report = partimento::check(&tree, &Options::default());
+        assert!(
+            report
+                .findings
+                .iter()
+                .any(|finding| finding.rule == "field-unknown"
+                    && finding.message.starts_with(&format!("`{key}` isn't"))),
+            "{key}: {report:?}"
+        );
+        assert!(report.failed());
     }
 }
 
@@ -427,7 +244,7 @@ mod binary {
 
     use partimento::Tree;
 
-    use super::{fails, rendered, FIXTURES};
+    use super::{rendered, FIXTURES};
 
     fn run(args: &[&str]) -> Output {
         let program = env!("CARGO_BIN_EXE_partimento");
@@ -461,9 +278,21 @@ mod binary {
             write_tree(&dir, &rendered(fixture));
             let output = run(&["check", "--root", dir.to_str().expect("the path is UTF-8")]);
             let stdout = String::from_utf8_lossy(&output.stdout);
-            assert_eq!(stdout, fixture.expected, "{}", fixture.name);
-            let code = i32::from(fails(fixture));
+            let expected = fixture.expected;
+            assert_eq!(stdout, expected, "{}", fixture.name);
+            let code = i32::from(expected.lines().any(|line| line.starts_with("error")));
             assert_eq!(output.status.code(), Some(code), "{}", fixture.name);
+            assert!(output.stderr.is_empty(), "{}", fixture.name);
+        }
+    }
+
+    #[test]
+    fn removed_cli_flags_fail_instead_of_being_ignored() {
+        for flag in ["--solve", "--formulas"] {
+            let output = run(&["check", flag]);
+            assert_eq!(output.status.code(), Some(2));
+            assert!(output.stdout.is_empty());
+            assert!(String::from_utf8_lossy(&output.stderr).contains("isn't an argument of"));
         }
     }
 }

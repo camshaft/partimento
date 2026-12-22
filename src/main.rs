@@ -1,13 +1,6 @@
 //! The `partimento` command: reads specification trees from disk and runs the library on them.
 //!
-//! `partimento check [--root <dir>] [--format text|json] [--final] [--cache <dir>]
-//! [--formulas <file>]` prints each finding and exits with 0 where no finding fails the check, 1
-//! where one does, and 2 where the arguments are wrong or a file can't be read or written. With
-//! `--cache`, it keeps what the check builds from each section file in `<dir>`, a file for each
-//! key, and reads it back in later checks. With `--formulas`, it writes the formula set that
-//! checks 1 and 2 read to `<file>` as JSON before it prints the findings: each atom, with its
-//! RFC, its section file, its level and its polarity, and each formula and condition, with the
-//! requirement, the file and the line it comes from.
+//! The check command validates the specification tree without running external proofs.
 //!
 //! `partimento requirements [--root <dir>] [--path-prefix <repo-relative-dir>]` prints the
 //! requirements artifact as JSON without reading or writing any generated files. A format-rule
@@ -37,14 +30,12 @@ use std::path::{Path, PathBuf};
 use std::process::ExitCode;
 use std::{fs, io};
 
-use partimento::logic::FormulaSet;
 use partimento::{
     config, json, ByteVec, Cache, Change, Finding, Key, Options, Plan, Report, Tree, VersionChange,
 };
 
 const USAGE: &str = concat!(
     "usage: partimento check [--root <dir>] [--format text|json] [--final] [--cache <dir>]\n",
-    "                        [--formulas <file>]\n",
     "       partimento render [--root <dir>] [--format text|json]\n",
     "       partimento requirements [--root <dir>] [--path-prefix <repo-relative-dir>]\n",
     "       partimento diff <base> <head> [--format text|json]",
@@ -57,9 +48,7 @@ enum Format {
 }
 
 enum Command {
-    /// `check`, of the tree at a root, with the directory of its cache where `--cache` names one
-    /// and the file of its formula set where `--formulas` names one.
-    Check(PathBuf, Options, Option<PathBuf>, Option<PathBuf>),
+    Check(PathBuf, Options, Option<PathBuf>),
     /// `render`, of the tree at a root.
     Render(PathBuf),
     /// `requirements`, from the source tree at a root, with an optional path prefix.
@@ -94,12 +83,8 @@ fn main() -> ExitCode {
 /// Runs the command and prints its output; the exit code, or why a file can't be read.
 fn run(args: &Args) -> Result<ExitCode, String> {
     let (output, failed) = match &args.command {
-        Command::Check(root, options, cache, formulas) => {
+        Command::Check(root, options, cache) => {
             let report = check(&read_tree(root)?, options, cache.as_deref())?;
-            if let Some(file) = formulas {
-                let json = formulas_json(&report.formulas);
-                fs::write(file, json).map_err(|error| io_error(file, &error))?;
-            }
             let output = findings_output(&report.findings, args.format);
             (output, report.failed())
         }
@@ -144,7 +129,6 @@ fn parse_check(mut args: impl Iterator<Item = String>) -> Result<Args, String> {
     let mut format = Format::Text;
     let mut options = Options::default();
     let mut cache = None;
-    let mut formulas = None;
     while let Some(arg) = args.next() {
         match arg.as_str() {
             "--root" => {
@@ -157,16 +141,10 @@ fn parse_check(mut args: impl Iterator<Item = String>) -> Result<Args, String> {
                 let dir = args.next().ok_or("--cache needs a directory")?;
                 cache = Some(PathBuf::from(dir));
             }
-            "--formulas" => {
-                // A value that starts with `--` is the next argument, not a file.
-                let file = args.next().filter(|file| !file.starts_with("--"));
-                let file = file.ok_or("--formulas needs a file")?;
-                formulas = Some(PathBuf::from(file));
-            }
             _ => return Err(format!("`{arg}` isn't an argument of `check`")),
         }
     }
-    let command = Command::Check(root, options, cache, formulas);
+    let command = Command::Check(root, options, cache);
     Ok(Args { command, format })
 }
 
@@ -304,19 +282,16 @@ fn remove_empty(root: &Path, path: &str, paths: &config::Paths) -> Result<(), St
     Ok(())
 }
 
-/// The backend `check_default` checks with, which a check with a cache checks with too.
-type Backend = partimento::solver::DefaultBackend;
-
-/// Checks the tree, and keeps the artifacts the check builds in `cache` where it names a
-/// directory.
+/// Checks the tree, keeping artifacts where a cache directory is supplied.
 fn check(tree: &Tree, options: &Options, cache: Option<&Path>) -> Result<Report, String> {
-    let Some(dir) = cache else {
-        return Ok(partimento::check_default(tree, options));
-    };
-    let cache = DiskCache::open(dir)?;
-    Ok(partimento::check_cached::<Backend, _>(
-        tree, options, &cache,
-    ))
+    match cache {
+        None => Ok(partimento::check(tree, options)),
+        Some(dir) => Ok(partimento::check_cached(
+            tree,
+            options,
+            &DiskCache::open(dir)?,
+        )),
+    }
 }
 
 /// A cache on disk: a directory that holds each artifact in a file named by its key in hex.
@@ -561,20 +536,6 @@ fn json_change(change: &Change) -> String {
     format!("{{\"kind\":{kind},\"requirement\":{requirement},\"binds_to\":{binds_to}}}")
 }
 
-/// The formula set as a JSON object of three arrays, each element on a line of its own: its
-/// atoms, its formulas and its conditions. The library's `json` module writes each element, in
-/// the shape of serde's derived `Serialize`, and a formula with a stack on the heap.
-fn formulas_json(set: &FormulaSet) -> String {
-    let atoms: Vec<String> = set.atoms.iter().map(json::atom).collect();
-    let formulas: Vec<String> = set.formulas.iter().map(json::entry).collect();
-    let conditions: Vec<String> = set.conditions.iter().map(json::condition).collect();
-    let (atoms, formulas) = (json_list(&atoms), json_list(&formulas));
-    let conditions = json_list(&conditions);
-    format!(
-        "{{\n\"atoms\": {atoms},\n\"formulas\": {formulas},\n\"conditions\": {conditions}\n}}\n"
-    )
-}
-
 fn json_string(text: &str) -> String {
     let mut output = String::from("\"");
     for c in text.chars() {
@@ -592,43 +553,4 @@ fn json_string(text: &str) -> String {
     }
     output.push('"');
     output
-}
-
-#[cfg(test)]
-mod tests {
-    use super::*;
-    use partimento::logic::{Entry, Formula, Origin};
-
-    /// A formula of 100,000 nested `!` writes as `not` objects around its atom, without
-    /// overflowing the stack.
-    #[test]
-    fn formulas_json_writes_a_deep_formula() {
-        const DEPTH: usize = 100_000;
-        let mut formula = Formula::atom("EX-0001-001");
-        for _ in 0..DEPTH {
-            formula = formula.not();
-        }
-        let set = FormulaSet {
-            atoms: Vec::new(),
-            formulas: vec![Entry {
-                formula,
-                origin: Origin {
-                    requirement: "EX-0001-001".to_owned(),
-                    file: "rfcs/1-example/01-example.toml".to_owned(),
-                    line: 1,
-                },
-                relation: None,
-            }],
-            conditions: Vec::new(),
-        };
-        let opens = "{\"not\":".repeat(DEPTH);
-        let closes = "}".repeat(DEPTH);
-        let expected = format!(
-            "{{\n\"atoms\": [],\n\"formulas\": [\n{{\"formula\":{opens}{{\"atom\":\"EX-0001-001\"}}\
-             {closes},\"origin\":{{\"requirement\":\"EX-0001-001\",\
-             \"file\":\"rfcs/1-example/01-example.toml\",\"line\":1}},\"relation\":null}}\n],\n\
-             \"conditions\": []\n}}\n"
-        );
-        assert_eq!(formulas_json(&set), expected);
-    }
 }

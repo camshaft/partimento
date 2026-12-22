@@ -1,6 +1,6 @@
 [package]
 name = "partimento"
-version = "0.7.4"
+version = "0.8.0"
 edition = "2021"
 rust-version = "1.88"
 description = "Checks and renders structured RFC specifications"
@@ -9,21 +9,16 @@ repository = "https://github.com/camshaft/partimento"
 readme = "README.md"
 
 [features]
-default = ["cli", "batsat"]
+default = ["cli"]
 # The command, src/main.rs.
 cli = []
-# The solver backends, each behind its own feature: batsat by default, varisat beside it.
-batsat = ["dep:batsat"]
-varisat = ["dep:varisat"]
 
 [dependencies]
-batsat = { version = "0.6", optional = true }
 etude-bytevec = "0.1"
 partimento-schema = { version = "0.1.0", path = "partimento-schema" }
 serde = { version = "1", features = ["derive"] }
 serde_json = "1"
 toml = { version = "0.9", default-features = false, features = ["parse", "serde", "std"] }
-varisat = { version = "0.2.2", optional = true }
 
 [[bin]]
 name = "partimento"

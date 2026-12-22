@@ -8,13 +8,8 @@
 //! ends with the SHA-256 of the bytes before it, and the check reads the file again where a cache
 //! returns bytes that don't decode to a whole load, so a damaged entry doesn't change a report.
 //!
-//! Two artifacts follow from the set's loads. The result of checks 1 and 2 for the set's formulas
-//! is kept under a key of the backend's type name, the formulas and the conditions' atoms, a
-//! conflict too: a conflict's minimal subset starts from the backend's core, so a result kept for
-//! one backend isn't read for another. The files a section generates are kept under a
-//! key of each part of the section that a render reads and of the two paths the files go under.
-//! Their keys hold the crate's version and the build's identity too, and each of their encodings
-//! ends with its digest, as a section's load does.
+//! A section's generated files are keyed by the render inputs and output paths. Their keys
+//! also hold the crate version and build identity, and each encoding ends with its digest.
 
 #[cfg(test)]
 mod build_identity;
@@ -24,8 +19,6 @@ use std::sync::OnceLock;
 
 use toml::Value;
 
-use crate::checks::Consistency;
-use crate::logic::{Formula, FormulaSet};
 use crate::model::{load_section, Block, Field, Located, Section, Source};
 use crate::render::{Generated, Paths, Section as Rendered};
 use crate::{ByteVec, Finding, Key, Severity};
@@ -60,14 +53,6 @@ const SECTION: &[u8] = b"partimento section load";
 
 /// The bytes of the digest that ends an encoding.
 const DIGEST: usize = 32;
-
-/// The first part of the key of checks 1 and 2's result for a formula set.
-const CONSISTENCY: &[u8] = b"partimento consistency";
-
-/// The version of the encoding of checks 1 and 2's result and of the formulas its key holds,
-/// which the key holds too. A change to that encoding, or to what `checks::consistency` returns,
-/// makes another `BUILD` and so another key, and leaves this version as it is.
-const CONSISTENCY_ENCODING: u32 = 1;
 
 /// The first part of the key of the files a section generates.
 const RENDER: &[u8] = b"partimento section render";
@@ -213,103 +198,6 @@ pub(crate) fn decode_section(bytes: &ByteVec) -> Option<(Vec<Finding>, Option<Se
     reader.bytes.is_empty().then_some((findings, section))
 }
 
-/// The key of checks 1 and 2's result for `set` under the backend whose type name is `backend`:
-/// the backend's type name, the set's formulas in order and its conditions' atoms in order. It
-/// holds the backend, since a conflict's minimal subset starts from the backend's core, so another
-/// backend can find another subset. It leaves out where each formula and condition comes from,
-/// which doesn't change the result.
-pub(crate) fn consistency_key(backend: &str, set: &FormulaSet) -> Key {
-    consistency_key_of(
-        VERSION,
-        BUILD,
-        CONSISTENCY_ENCODING,
-        backend,
-        &formulas(set),
-    )
-}
-
-fn consistency_key_of(
-    version: &str,
-    build: &str,
-    encoding: u32,
-    backend: &str,
-    formulas: &[u8],
-) -> Key {
-    let encoding = encoding.to_le_bytes();
-    let parts: [&[u8]; 6] = [
-        CONSISTENCY,
-        version.as_bytes(),
-        build.as_bytes(),
-        &encoding,
-        backend.as_bytes(),
-        formulas,
-    ];
-    key(&parts)
-}
-
-/// The formulas of `set`, each in the prefix encoding that `Writer::formula` writes, and the
-/// atoms of its conditions, each list after its count.
-fn formulas(set: &FormulaSet) -> Vec<u8> {
-    let mut writer = Writer::default();
-    writer.count(set.formulas.len());
-    for entry in &set.formulas {
-        writer.formula(&entry.formula);
-    }
-    writer.count(set.conditions.len());
-    for condition in &set.conditions {
-        writer.text(&condition.atom);
-    }
-    writer.bytes
-}
-
-/// The encoding of checks 1 and 2's result for a formula set: whether it found a conflict, the
-/// indexes of the conflict's formulas where it did, and the indexes of the conditions that can't
-/// hold.
-pub(crate) fn encode_consistency(found: &Consistency) -> ByteVec {
-    let mut writer = Writer::default();
-    writer.boolean(found.conflict.is_some());
-    if let Some(conflict) = &found.conflict {
-        write_indexes(&mut writer, conflict);
-    }
-    write_indexes(&mut writer, &found.vacuous);
-    ByteVec::from(seal(writer.bytes))
-}
-
-fn write_indexes(writer: &mut Writer, indexes: &[usize]) {
-    writer.count(indexes.len());
-    for &index in indexes {
-        writer.count(index);
-    }
-}
-
-/// The result of checks 1 and 2 for `set` that `bytes` encode, where they are a whole encoding
-/// whose digest holds, each list of indexes rises, each conflict index is below the count of the
-/// set's formulas, each condition index is below the count of its conditions, and a result with a
-/// conflict has no condition that can't hold.
-pub(crate) fn decode_consistency(bytes: &ByteVec, set: &FormulaSet) -> Option<Consistency> {
-    let bytes = bytes.copy_to_bytes();
-    let body = unseal(&bytes)?;
-    let mut reader = Reader { bytes: body };
-    let conflict = if reader.boolean()? {
-        Some(reader.list(Reader::count)?)
-    } else {
-        None
-    };
-    let vacuous = reader.list(Reader::count)?;
-    let conflict_fits = match &conflict {
-        Some(conflict) => rise_within(conflict, set.formulas.len()) && vacuous.is_empty(),
-        None => true,
-    };
-    let fits = conflict_fits && rise_within(&vacuous, set.conditions.len());
-    (reader.bytes.is_empty() && fits).then_some(Consistency { conflict, vacuous })
-}
-
-/// Whether each of `indexes` is above the one before it and below `count`.
-fn rise_within(indexes: &[usize], count: usize) -> bool {
-    let rising = indexes.windows(2).all(|pair| pair[0] < pair[1]);
-    rising && indexes.iter().all(|&index| index < count)
-}
-
 /// The key of the files `section` generates: the two paths they go under, and each part of the
 /// section that a render reads.
 pub(crate) fn render_key(paths: Paths<'_>, section: &Rendered<'_>) -> Key {
@@ -445,51 +333,6 @@ impl Writer {
     fn blob(&mut self, bytes: &[u8]) {
         self.count(bytes.len());
         self.bytes.extend_from_slice(bytes);
-    }
-
-    /// A formula in prefix order: each node a byte of its kind, then an atom's name or the count
-    /// of parts of a conjunction, a disjunction or an `exactly_one`, then its parts. The walk
-    /// keeps the nodes left to write in a list, so a deeply nested formula doesn't grow the
-    /// thread's stack.
-    fn formula(&mut self, formula: &Formula) {
-        let mut pending = vec![formula];
-        while let Some(formula) = pending.pop() {
-            match formula {
-                Formula::Atom(name) => {
-                    self.byte(0);
-                    self.text(name);
-                }
-                Formula::Not(inner) => {
-                    self.byte(1);
-                    pending.push(inner);
-                }
-                Formula::And(parts) => {
-                    self.byte(2);
-                    self.count(parts.len());
-                    pending.extend(parts.iter().rev());
-                }
-                Formula::Or(parts) => {
-                    self.byte(3);
-                    self.count(parts.len());
-                    pending.extend(parts.iter().rev());
-                }
-                Formula::ExactlyOne(parts) => {
-                    self.byte(6);
-                    self.count(parts.len());
-                    pending.extend(parts.iter().rev());
-                }
-                Formula::Implies(a, b) => {
-                    self.byte(4);
-                    pending.push(b);
-                    pending.push(a);
-                }
-                Formula::Iff(a, b) => {
-                    self.byte(5);
-                    pending.push(b);
-                    pending.push(a);
-                }
-            }
-        }
     }
 
     fn finding(&mut self, finding: &Finding) {
@@ -780,7 +623,6 @@ mod tests {
     use std::collections::BTreeSet;
 
     use super::*;
-    use crate::logic::{parse, Condition, Entry, Origin};
     use crate::render::{generate, Requirement};
 
     /// A value of each kind a TOML file holds.
@@ -1103,163 +945,6 @@ table = { key = "value", nested = { list = [] } }
         let (ab, c) = (b"ab".as_slice(), b"c".as_slice());
         let (a, bc) = (b"a".as_slice(), b"bc".as_slice());
         assert_ne!(key(&[ab, c]), key(&[a, bc]));
-    }
-
-    /// A formula set of the formulas `texts` and of a condition for each of `atoms`.
-    fn formula_set(texts: &[&str], atoms: &[&str]) -> FormulaSet {
-        let origin = |line: u32| Origin {
-            requirement: "EX-0001-001".to_owned(),
-            file: "rfcs/a.toml".to_owned(),
-            line,
-        };
-        let formulas = texts
-            .iter()
-            .map(|text| Entry {
-                formula: parse(text).expect("the test's formula parses"),
-                origin: origin(1),
-                relation: None,
-            })
-            .collect();
-        let conditions = atoms
-            .iter()
-            .map(|atom| Condition {
-                atom: (*atom).to_owned(),
-                origin: origin(2),
-            })
-            .collect();
-        FormulaSet {
-            atoms: Vec::new(),
-            formulas,
-            conditions,
-        }
-    }
-
-    #[test]
-    fn a_formula_encodes_its_shape() {
-        fn atom(name: &str) -> Formula {
-            Formula::atom(name)
-        }
-        let shapes = [
-            Formula::And(vec![atom("a"), Formula::And(vec![atom("b"), atom("c")])]),
-            Formula::And(vec![Formula::And(vec![atom("a"), atom("b")]), atom("c")]),
-            Formula::Or(vec![atom("a"), Formula::And(vec![atom("b"), atom("c")])]),
-            Formula::ExactlyOne(vec![atom("a"), Formula::And(vec![atom("b"), atom("c")])]),
-            atom("a").implies(atom("b")),
-            atom("b").implies(atom("a")),
-            atom("a").iff(atom("b")),
-            atom("a").not(),
-            atom("ab"),
-            Formula::And(Vec::new()),
-            Formula::Or(Vec::new()),
-        ];
-        let encode = |formula: &Formula| {
-            let mut writer = Writer::default();
-            writer.formula(formula);
-            writer.bytes
-        };
-        let encodings: BTreeSet<Vec<u8>> = shapes.iter().map(encode).collect();
-        assert_eq!(encodings.len(), shapes.len());
-    }
-
-    #[test]
-    fn each_input_of_a_consistency_key_changes_it() {
-        let set = formula_set(&["a -> b", "!(a & c)"], &["a"]);
-        let name = "a backend";
-        let key = consistency_key(name, &set);
-        let body = formulas(&set);
-        assert_eq!(
-            consistency_key_of(VERSION, BUILD, CONSISTENCY_ENCODING, name, &body),
-            key
-        );
-        assert_ne!(
-            consistency_key_of("0.0.0-other", BUILD, CONSISTENCY_ENCODING, name, &body),
-            key
-        );
-        assert_ne!(
-            consistency_key_of(VERSION, "other build", CONSISTENCY_ENCODING, name, &body),
-            key
-        );
-        assert_ne!(
-            consistency_key_of(VERSION, BUILD, CONSISTENCY_ENCODING + 1, name, &body),
-            key
-        );
-        assert_ne!(consistency_key("another backend", &set), key);
-        let others = [
-            formula_set(&["a -> b"], &["a"]),
-            formula_set(&["a -> b", "!(a & c)", "c"], &["a"]),
-            formula_set(&["!(a & c)", "a -> b"], &["a"]),
-            formula_set(&["a -> d", "!(a & c)"], &["a"]),
-            formula_set(&["a <-> b", "!(a & c)"], &["a"]),
-            formula_set(&["a -> b", "!(a | c)"], &["a"]),
-            formula_set(&["a -> b", "!(a & c)"], &["b"]),
-            formula_set(&["a -> b", "!(a & c)"], &["a", "a"]),
-            formula_set(&["a -> b", "!(a & c)"], &[]),
-        ];
-        for other in &others {
-            assert_ne!(consistency_key(name, other), key, "{other:?}");
-        }
-        // Where each formula and condition comes from doesn't change the result or the key.
-        let mut moved = set.clone();
-        moved.formulas[0].origin.line = 9;
-        moved.conditions[0].origin.file = "rfcs/b.toml".to_owned();
-        assert_eq!(consistency_key(name, &moved), key);
-    }
-
-    #[test]
-    fn a_consistency_result_decodes_where_its_indexes_rise_and_fit() {
-        let set = formula_set(&["a", "b", "c", "d"], &["a", "b", "c"]);
-        let consistent = Consistency {
-            conflict: None,
-            vacuous: vec![0, 2],
-        };
-        let conflicting = Consistency {
-            conflict: Some(vec![1, 3]),
-            vacuous: Vec::new(),
-        };
-        for found in [&consistent, &conflicting] {
-            let artifact = encode_consistency(found);
-            assert_eq!(decode_consistency(&artifact, &set).as_ref(), Some(found));
-            let bytes = artifact.copy_to_bytes().to_vec();
-            for end in 0..bytes.len() {
-                let cut = ByteVec::from(bytes[..end].to_vec());
-                assert!(decode_consistency(&cut, &set).is_none(), "{end}");
-            }
-            let mut body = bytes[..bytes.len() - DIGEST].to_vec();
-            body.push(0);
-            let sealed = ByteVec::from(seal(body));
-            assert!(decode_consistency(&sealed, &set).is_none());
-        }
-        // A condition that can't hold is below the count of the set's conditions, and a
-        // conflict's formula is below the count of its formulas.
-        let fewer_conditions = formula_set(&["a", "b", "c", "d"], &["a", "b"]);
-        let kept = encode_consistency(&consistent);
-        assert!(decode_consistency(&kept, &fewer_conditions).is_none());
-        let fewer_formulas = formula_set(&["a", "b", "c"], &["a", "b", "c"]);
-        let kept = encode_consistency(&conflicting);
-        assert!(decode_consistency(&kept, &fewer_formulas).is_none());
-        let empty = encode_consistency(&Consistency::default());
-        let decoded = decode_consistency(&empty, &FormulaSet::default());
-        assert_eq!(decoded, Some(Consistency::default()));
-        let wrong = [
-            (None, vec![2, 0]),
-            (None, vec![1, 1]),
-            (None, vec![3]),
-            (Some(vec![2, 0]), Vec::new()),
-            (Some(vec![1, 1]), Vec::new()),
-            (Some(vec![4]), Vec::new()),
-            (Some(vec![0]), vec![0]),
-        ];
-        for (conflict, vacuous) in wrong {
-            let found = Consistency { conflict, vacuous };
-            let kept = encode_consistency(&found);
-            assert!(decode_consistency(&kept, &set).is_none(), "{found:?}");
-        }
-        // The byte that says whether the result found a conflict is neither 0 nor 1.
-        let bytes = encode_consistency(&consistent).copy_to_bytes().to_vec();
-        let mut body = bytes[..bytes.len() - DIGEST].to_vec();
-        body[0] = 2;
-        let sealed = ByteVec::from(seal(body));
-        assert!(decode_consistency(&sealed, &set).is_none());
     }
 
     const PATHS: Paths<'static> = Paths {

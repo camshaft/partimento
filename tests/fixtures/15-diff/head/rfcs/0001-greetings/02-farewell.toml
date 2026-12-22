@@ -10,7 +10,6 @@ id = "EX-0001-006"
 level = "MUST"
 polarity = "forbidden"
 statement = "The program MUST NOT print the greeting twice."
-compose = "atomic"
 binds_to = "system"
 
 [[requirement]]

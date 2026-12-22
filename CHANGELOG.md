@@ -7,6 +7,11 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+### Removed
+
+- Built-in SAT solving, formula export, and the associated requirement fields
+  (`logic`, `conditions`, `compose`, `parts`). Use the requirements catalog for external proofs.
+
 ## [0.7.4](https://github.com/camshaft/partimento/compare/v0.7.3...v0.7.4) - 2026-11-18
 
 ### Added

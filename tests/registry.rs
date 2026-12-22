@@ -130,7 +130,7 @@ fn with_registry_line(line: &str) -> Tree {
 }
 
 fn check(tree: &Tree) -> Report {
-    partimento::check_default(tree, &Options::default())
+    partimento::check(tree, &Options::default())
 }
 
 /// The findings as the command prints them, one a line.

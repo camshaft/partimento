@@ -270,7 +270,7 @@ fn diff_with_versions_of_a_failing_tree_returns_the_findings_of_diff() {
 fn each_fixture_holds_its_expected_findings() {
     let mut failures = Vec::new();
     for fixture in FIXTURES {
-        let report = partimento::check_default(&tree(fixture), &Options::default());
+        let report = partimento::check(&tree(fixture), &Options::default());
         let found = lines(&report);
         let (name, expected) = (fixture.name, fixture.expected);
         if found != expected {
@@ -288,14 +288,14 @@ fn each_fixture_holds_its_expected_findings() {
 fn a_final_pass_doesnt_change_the_format_findings() {
     let options = Options { final_pass: true };
     for fixture in FIXTURES {
-        let report = partimento::check_default(&tree(fixture), &options);
+        let report = partimento::check(&tree(fixture), &options);
         assert_eq!(lines(&report), fixture.expected, "{}", fixture.name);
     }
 }
 
 #[test]
 fn a_tree_without_spec_toml_fails_at_spec_toml() {
-    let report = partimento::check_default(&Tree::default(), &Options::default());
+    let report = partimento::check(&Tree::default(), &Options::default());
     assert!(report.failed());
     let finding = &report.findings[0];
     assert_eq!(finding.rule, "config");
@@ -349,7 +349,7 @@ fn a_set_renders_and_checks_under_the_generated_paths_its_spec_toml_sets() {
     // files do, so a render that reads a generated path from anywhere but spec.toml fails here.
     assert_eq!(partimento::render(&sources), Ok(generated.clone()));
     assert_eq!(partimento::render(&full), Ok(generated));
-    let report = partimento::check_default(&full, &Options::default());
+    let report = partimento::check(&full, &Options::default());
     assert!(report.findings.is_empty(), "{}", lines(&report));
     assert!(!report.failed());
 }
@@ -358,12 +358,12 @@ fn a_set_renders_and_checks_under_the_generated_paths_its_spec_toml_sets() {
 fn a_render_ends_the_drift_of_a_hand_edit() {
     let fixture = named("11-hand-edit");
     let mut full = tree(fixture);
-    let report = partimento::check_default(&full, &Options::default());
+    let report = partimento::check(&full, &Options::default());
     assert_eq!(lines(&report), fixture.expected);
     assert!(report.failed());
     let generated = partimento::render(&full).expect("the set renders");
     full.files.extend(generated.files);
-    let report = partimento::check_default(&full, &Options::default());
+    let report = partimento::check(&full, &Options::default());
     assert!(report.findings.is_empty(), "{}", lines(&report));
 }
 
@@ -373,7 +373,7 @@ fn a_generated_file_whose_section_is_gone_is_drift() {
     full.files.remove("rfcs/0001-greetings/02-reply.toml");
     let text = "rendered/0001-greetings/02-reply.md";
     let requirement = ".duvet/requirements/0001-greetings/02-reply/EX-0001-003.toml";
-    let report = partimento::check_default(&full, &Options::default());
+    let report = partimento::check(&full, &Options::default());
     assert_eq!(lines(&report), [stale(requirement), stale(text)].concat());
     assert!(report.failed());
     let (sources, mut generated) = split(&full);
@@ -429,10 +429,7 @@ fn a_set_whose_format_rules_fail_doesnt_render() {
             Ok(_) => assert!(!format_fails(fixture), "{}", fixture.name),
             Err(findings) => {
                 assert!(format_fails(fixture), "{}", fixture.name);
-                let report = Report {
-                    findings,
-                    ..Report::default()
-                };
+                let report = Report { findings };
                 assert_eq!(lines(&report), fixture.expected, "{}", fixture.name);
                 names.push(fixture.name);
             }
@@ -453,8 +450,8 @@ fn check_and_render_twice_return_the_same_bytes() {
     let options = Options::default();
     for fixture in FIXTURES {
         let set = tree(fixture);
-        let first = partimento::check_default(&set, &options);
-        let second = partimento::check_default(&set, &options);
+        let first = partimento::check(&set, &options);
+        let second = partimento::check(&set, &options);
         assert_eq!(first, second, "{}", fixture.name);
         let rendered = partimento::render(&set);
         assert_eq!(rendered, partimento::render(&set), "{}", fixture.name);
@@ -478,7 +475,7 @@ fn a_path_that_leaves_the_tree_fails_at_spec_toml() {
     ];
     let other_forms = ["rfcs\\x", "c:rfcs"];
     for value in outside.iter().chain(other_forms.iter()) {
-        let report = partimento::check_default(&with_rfcs(value), &Options::default());
+        let report = partimento::check(&with_rfcs(value), &Options::default());
         assert_eq!(report.findings.len(), 1, "{value:?}: {}", lines(&report));
         let finding = &report.findings[0];
         assert_eq!(finding.rule, "config", "{value:?}");
@@ -486,7 +483,7 @@ fn a_path_that_leaves_the_tree_fails_at_spec_toml() {
         assert_eq!(finding.line, 6, "{value:?}");
         assert!(report.failed(), "{value:?}");
     }
-    let report = partimento::check_default(&with_rfcs("rfcs"), &Options::default());
+    let report = partimento::check(&with_rfcs("rfcs"), &Options::default());
     assert_eq!(lines(&report), named("05-key-word").expected);
 }
 
@@ -507,7 +504,7 @@ fn with_path(key: &str, value: &str) -> Tree {
 fn each_path_that_leaves_the_tree_fails_at_its_key() {
     // The lines of fixture 05-key-word's spec.toml that set the three keys.
     for (key, line) in [("rfcs", 6), ("rendered", 7), ("requirements", 8)] {
-        let report = partimento::check_default(&with_path(key, "../.."), &Options::default());
+        let report = partimento::check(&with_path(key, "../.."), &Options::default());
         assert_eq!(report.findings.len(), 1, "{key}: {}", lines(&report));
         let finding = &report.findings[0];
         assert_eq!(finding.rule, "config", "{key}");
@@ -540,7 +537,7 @@ const OVERLAP_MESSAGES: &[&str] = &[
 fn paths_that_overlap_fail_at_the_later_key() {
     let cases = OVERLAP_CASES.iter().zip(OVERLAP_MESSAGES);
     for ((key, value, line), message) in cases {
-        let report = partimento::check_default(&with_path(key, value), &Options::default());
+        let report = partimento::check(&with_path(key, value), &Options::default());
         assert_eq!(report.findings.len(), 1, "{key}: {}", lines(&report));
         let finding = &report.findings[0];
         assert_eq!(finding.rule, "config", "{key}");
@@ -551,7 +548,7 @@ fn paths_that_overlap_fail_at_the_later_key() {
     }
     // A path whose name begins with another path's name, without a `/` after it, is beside it.
     let beside = with_path("rendered", "rfcs-rendered");
-    let report = partimento::check_default(&beside, &Options::default());
+    let report = partimento::check(&beside, &Options::default());
     assert_eq!(lines(&report), named("05-key-word").expected);
 }
 
@@ -605,7 +602,7 @@ fn shared_with(changes: &[(&str, &str, &str)]) -> Tree {
 
 /// The findings of the rule `contract-version-shared` in the check of `tree`, one a line.
 fn shared_findings(tree: &Tree) -> String {
-    let report = partimento::check_default(tree, &Options::default());
+    let report = partimento::check(tree, &Options::default());
     let rule = partimento::rules::CONTRACT_VERSION_SHARED;
     let found: Vec<_> = report.findings.iter().filter(|f| f.rule == rule).collect();
     each_line(&found)
@@ -667,7 +664,7 @@ fn the_list_of_a_retired_identifier_isnt_read() {
     let tree = shared_with(&[RAISE_101, retire, list]);
     let found = shared_findings(&tree);
     assert!(found.is_empty(), "{found}");
-    let report = partimento::check_default(&tree, &Options::default());
+    let report = partimento::check(&tree, &Options::default());
     let retired = partimento::rules::IDENTIFIER_RETIRED;
     assert!(
         report.findings.iter().any(|f| f.rule == retired),
@@ -684,7 +681,7 @@ fn the_list_of_an_identifier_a_section_file_retires_isnt_read() {
     let tree = shared_with(&[RAISE_101, retire, list]);
     let found = shared_findings(&tree);
     assert!(found.is_empty(), "{found}");
-    let report = partimento::check_default(&tree, &Options::default());
+    let report = partimento::check(&tree, &Options::default());
     let retired = partimento::rules::IDENTIFIER_RETIRED;
     assert!(
         report.findings.iter().any(|f| f.rule == retired),

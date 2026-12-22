@@ -2,8 +2,8 @@
 //! contract RFC whose `contract_version` differs.
 //!
 //! A requirement is the same in both trees where both hold its identifier, whichever file holds
-//! it. It is changed where its statement, level, polarity, conditions, composition, parts,
-//! relations, logic, parameters, `binds_to` or `same_contract_version` differ, with each of them
+//! it. It is changed where its statement, level, polarity, relations,
+//! parameters, `binds_to` or `same_contract_version` differ, with each of them
 //! that a block leaves out read at its default and each list read as its items in any order, so
 //! that a move, a reorder of a list or a default written out isn't a change, and neither is a
 //! change of `label` or `rationale` alone.
@@ -27,28 +27,14 @@ const COMPARED: &[&str] = &[
     "statement",
     "level",
     "polarity",
-    "conditions",
-    "compose",
-    "parts",
     "relations",
-    "logic",
     "params",
     "binds_to",
     "same_contract_version",
 ];
 
 /// The fields whose value is a list of items in any order, empty where a block leaves it out.
-const LISTS: &[&str] = &[
-    "conditions",
-    "parts",
-    "relations",
-    "logic",
-    "params",
-    "same_contract_version",
-];
-
-/// The composition of a block that leaves `compose` out.
-const ATOMIC: &str = "atomic";
+const LISTS: &[&str] = &["relations", "params", "same_contract_version"];
 
 /// The binding of a block that leaves `binds_to` out.
 const SYSTEM: &str = "system";
@@ -63,8 +49,8 @@ pub const VERSION_RAISED: &str = "contract-version-raised";
 pub enum ChangeKind {
     /// The head holds the requirement's identifier, and the base doesn't.
     Added,
-    /// Both trees hold it, and its statement, level, polarity, conditions, composition, parts,
-    /// relations, logic, parameters, `binds_to` or `same_contract_version` differ.
+    /// Both trees hold it, and its statement, level, polarity, relations,
+    /// parameters, `binds_to` or `same_contract_version` differ.
     Changed,
     /// The base holds it, and the head doesn't.
     Retired,
@@ -403,15 +389,14 @@ fn same_requirement(base: &Block, head: &Block) -> bool {
         })
 }
 
-/// The fields of a block that say what it requires, with each list it leaves out empty, `compose`
-/// atomic where it leaves that out and `binds_to` system where it leaves that out.
+/// The fields of a block that say what it requires, with each omitted list empty and
+/// `binds_to` set to system when omitted.
 fn meaning(block: &Block) -> BTreeMap<&'static str, Value> {
     let mut fields = BTreeMap::new();
     for key in COMPARED {
         let value = match block.field(key) {
             Some(field) => field.value.clone(),
             None if LISTS.contains(key) => Value::Array(Vec::new()),
-            None if *key == "compose" => Value::String(ATOMIC.to_string()),
             None if *key == "binds_to" => Value::String(SYSTEM.to_string()),
             None => continue,
         };
@@ -911,17 +896,12 @@ polarity = "required"
 statement = "The program MUST print a greeting."
 "#;
 
-    /// A block that writes each compared field, with `compose` other than its default and an item
-    /// in each list.
+    /// A block that writes each compared field with an item in each list.
     const FULL: &str = r#"id = "EX-0001-001"
 level = "MUST"
 polarity = "required"
 statement = "The program MUST print a greeting."
-conditions = ["EX-0001-002"]
-compose = "all_of"
-parts = ["EX-0001-003"]
 relations = [{ kind = "depends_on", target = "EX-0001-004" }]
-logic = ["EX-0001-002"]
 params = [{ name = "delay", value = 5 }]
 binds_to = "system"
 same_contract_version = [1, 2]
@@ -933,11 +913,7 @@ same_contract_version = [1, 2]
     const CHANGES: &[&str] = &[
         r#"level = "SHOULD""#,
         r#"polarity = "forbidden""#,
-        r#"conditions = ["EX-0001-005"]"#,
-        r#"compose = "any_of""#,
-        r#"parts = ["EX-0001-006"]"#,
         r#"relations = [{ kind = "depends_on", target = "EX-0001-007" }]"#,
-        r#"logic = ["EX-0001-005"]"#,
         r#"params = [{ name = "delay", value = 10 }]"#,
         r#"same_contract_version = [1, 3]"#,
     ];
@@ -998,11 +974,11 @@ same_contract_version = [1, 2]
     }
 
     #[test]
-    fn conditions_written_out_empty_are_the_conditions_left_out() {
+    fn an_explicit_empty_relations_list_is_the_same_as_omitting_it() {
         let left_out = block(PLAIN, "");
-        let written = block(PLAIN, "conditions = []");
-        assert!(left_out.field("conditions").is_none());
-        assert!(written.field("conditions").is_some());
+        let written = block(PLAIN, "relations = []");
+        assert!(left_out.field("relations").is_none());
+        assert!(written.field("relations").is_some());
         assert!(same_requirement(&left_out, &written));
         assert!(same_requirement(&written, &left_out));
     }
